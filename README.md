@@ -1,6 +1,6 @@
 # Bolsillo
-
-Libro de gastos e ingresos que funciona **sin conexión**, **sin registro** y **sin anuncios**.
+App con el objetivo de manejo de finanza claro: libro de gastos e ingresos que funciona
+**sin conexión**, **sin registro** y **sin anuncios**.
 Tus datos se guardan en tu propio dispositivo.
 
 Es una aplicación web progresiva (PWA) escrita en JavaScript plano: no necesita instalar dependencias
