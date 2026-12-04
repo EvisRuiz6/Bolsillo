@@ -15,6 +15,8 @@ ni compilar nada. Se puede abrir en el navegador del teléfono o del computador 
 | Área | Qué hace |
 |---|---|
 | Registro rápido | Teclado con calculadora integrada (suma, resta, multiplicación, división). Categoría, cuenta, miembro, etiquetas, fecha y nota. |
+| Inicio | Resumen mensual y tarjetas de metas con su avance; acceso a los movimientos y al detalle de cada meta. |
+| Emojis | Biblioteca local por categorías para libros, categorías y metas; también permite escribir o pegar emojis propios. |
 | Calendario | Consulta ingresos y gastos por día, cambia de mes y selecciona una fecha para ver sus movimientos. |
 | Libros | Varios libros independientes (vida diaria, trabajo, viajes, fondo de los niños), cada uno con su moneda base. |
 | Cuentas | Efectivo, cuenta bancaria, tarjeta de crédito y cuenta virtual, con saldo inicial y moneda propia. |
@@ -55,6 +57,7 @@ sw.js                   Service worker (caché para uso sin conexión)
 css/styles.css          Estilos, con modo claro y oscuro automáticos
 js/calc.js              Calculadora de montos (sin eval)
 js/store.js             Modelo de datos, persistencia y cálculos financieros
+js/emoji.js             Biblioteca local de emojis
 js/charts.js            Gráficos SVG (dona y línea)
 js/app.js               Interfaz y acciones
 tests/                  Pruebas automáticas de la lógica

@@ -224,6 +224,15 @@ test('metas reservan sin doble conteo y rechazan retiros o aportes excesivos', (
   assert.deepEqual(g.history.map((h) => h.amount), [70, -20]);
 });
 
+test('progreso de meta refleja aportes y retiros sin salir del rango visible', () => {
+  const goal = { saved: 25, target: 100, history: [{ amount: 40 }, { amount: -15 }] };
+  assert.equal(Store.goalProgress(goal), 50);
+  goal.history.push({ amount: 100 });
+  assert.equal(Store.goalProgress(goal), 100);
+  goal.target = 0;
+  assert.equal(Store.goalProgress(goal), 0);
+});
+
 test('recordatorios mensuales mantienen día y no se duplican antes del vencimiento', () => {
   const { b, cash, food } = setup();
   const r = { type: 'expense', amount: 5, accountId: cash.id, categoryId: food.id, nextDate: '2024-01-31', day: 31, frequency: 'monthly' };

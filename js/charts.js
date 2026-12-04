@@ -2,7 +2,7 @@
 (function (root) {
   'use strict';
 
-  const PALETTE = ['#F4B83D', '#17806A', '#7B6CF6', '#E0594B', '#2E9BD6', '#E67BB0', '#8AB84A', '#F08A3C', '#5C7C8A', '#B07CE0'];
+  const PALETTE = ['#CF4773', '#17806A', '#7B6CF6', '#E0594B', '#2E9BD6', '#E67BB0', '#8AB84A', '#F08A3C', '#5C7C8A', '#B07CE0'];
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
   /** segments: [{key, value}]; selected: key resaltada; center: {top, bottom} */

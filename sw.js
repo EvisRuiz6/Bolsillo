@@ -1,7 +1,7 @@
 /* Service worker: guarda los archivos de la app para usarla sin conexión. */
-const CACHE = 'bolsillo-v5';
+const CACHE = 'bolsillo-v6';
 const FILES = ['./', 'index.html', 'css/styles.css', 'js/calc.js', 'js/store.js', 'js/charts.js', 'js/app.js',
-  'manifest.webmanifest', 'icons/icon.svg'];
+  'js/emoji.js', 'manifest.webmanifest', 'icons/icon.svg'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));

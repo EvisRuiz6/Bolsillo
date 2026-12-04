@@ -325,6 +325,11 @@
     goalSaved(goal) {
       return round2((Number(goal.saved) || 0) + (goal.history || []).reduce((sum, item) => sum + item.amount, 0));
     },
+    goalProgress(goal) {
+      const saved = this.goalSaved(goal);
+      return Number.isFinite(saved) && Number.isFinite(goal.target) && goal.target > 0
+        ? Math.max(0, Math.min(100, (saved / goal.target) * 100)) : 0;
+    },
     allocated(book, accountId) {
       return round2(book.goals.filter((g) => g.accountId === accountId).reduce((sum, g) => sum + this.goalSaved(g), 0));
     },

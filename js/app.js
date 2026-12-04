@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const { Store, Calc, Charts } = window.Bolsillo;
+  const { Store, Calc, Charts, Emoji } = window.Bolsillo;
 
   /* ---------- utilidades de interfaz ---------- */
   const $ = (s) => document.querySelector(s);
@@ -95,7 +95,16 @@
       return `<div class="field">${label}<select id="f-${f.name}" name="${f.name}">${f.options.map((o) =>
         `<option value="${esc(o.v)}" ${String(o.v) === String(v) ? 'selected' : ''}>${esc(o.l)}</option>`).join('')}</select></div>`;
     }
-    const attrs = f.type === 'number' ? 'inputmode="decimal" step="any"' : f.type === 'emoji' ? 'maxlength="4"' : '';
+    if (f.type === 'emoji') {
+      return `<div class="field">${label}<input id="f-${esc(f.name)}" name="${esc(f.name)}" type="text" value="${esc(v)}" autocomplete="off">
+        <details class="emoji-picker"><summary>Elegir de la biblioteca de emojis</summary>
+          <p class="hint">También puedes escribir o pegar tu propio emoji.</p>
+          ${Emoji.groups.map((group) => `<details class="emoji-category"><summary>${esc(group.name)}</summary>
+            <div class="emoji-grid">${group.items.map(([emoji, name]) =>
+              `<button type="button" class="emoji-choice" data-emoji="${esc(emoji)}" data-emoji-field="${esc(f.name)}" aria-label="Elegir ${esc(name)}">${esc(emoji)}</button>`).join('')}</div></details>`).join('')}
+        </details></div>`;
+    }
+    const attrs = f.type === 'number' ? 'inputmode="decimal" step="any"' : '';
     const type = f.type === 'number' ? 'text' : f.type === 'date' ? 'date' : 'text';
     return `<div class="field">${label}<input id="f-${f.name}" name="${f.name}" type="${type}" value="${esc(v)}" ${attrs}
       ${f.required ? 'required' : ''} ${f.placeholder ? `placeholder="${esc(f.placeholder)}"` : ''} autocomplete="off"></div>`;
@@ -115,6 +124,15 @@
     const form = $('#modal form');
     const first = form.querySelector('input,select');
     if (first && first.type !== 'date') first.focus();
+    form.addEventListener('click', (e) => {
+      const choice = e.target.closest('[data-emoji-field]');
+      if (!choice) return;
+      const field = form.elements[choice.dataset.emojiField];
+      if (!field) return;
+      field.value = choice.dataset.emoji;
+      choice.closest('.emoji-picker').open = false;
+      field.focus();
+    });
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       const data = {};
@@ -141,9 +159,9 @@
   /* ---------- vistas ---------- */
   function header(b) {
     const titles = { diario: 'Diario', calendario: 'Calendario', analisis: 'Análisis', cuentas: 'Cuentas', planes: 'Planes', ajustes: 'Ajustes' };
-    return `<header class="top">
+    return `<header class="top ${S.tab === 'diario' ? 'top-home' : ''}">
       <button class="book-pill" data-act="books" aria-label="Cambiar de libro. Actual: ${esc(b.name)}"><span aria-hidden="true">${esc(b.emoji)}</span>${esc(b.name)}</button>
-      <h1>${titles[S.tab]}</h1></header>`;
+      <h1>${titles[S.tab]}</h1>${S.tab === 'diario' ? '<p>Tu dinero, a tu ritmo</p>' : ''}</header>`;
   }
 
   function monthNav() {
@@ -181,13 +199,30 @@
     const txs = Store.query(b, { from, to, search: S.search }).sort(byDateDesc);
     const tot = Store.totals(b, txs);
     const due = b.recurrences.filter((r) => r.nextDate <= Store.today()).length;
-    let html = monthNav() + `${b.txs.some((t) => t.rateUnverified) ? '<p class="warn">Hay movimientos antiguos con tasa histórica sin confirmar. Edita cada movimiento e indica su tasa en GTQ para incluirlo en los informes.</p>' : ''}
+    const goalCards = b.goals.map((g) => {
+      const saved = Store.goalSaved(g);
+      const pct = Store.goalProgress(g);
+      const progress = Math.round(pct);
+      return `<button class="home-goal" data-act="homeGoal" data-id="${esc(g.id)}" aria-label="${esc(`Ver meta ${g.name}, ${progress}% completado`)}">
+        <span class="home-goal-icon" aria-hidden="true">${esc(g.emoji || '🎯')}</span>
+        <strong>${esc(g.name)}</strong><small>${esc(money(b, saved))} de ${esc(money(b, g.target))}</small>
+        <span class="home-goal-progress"><span class="bar" aria-hidden="true"><i style="width:${pct}%"></i></span><b>${progress}%</b></span></button>`;
+    }).join('');
+    let html = `<section class="dashboard-summary" aria-label="Resumen mensual">
+      <div class="dashboard-summary-label">Resumen mensual${S.search ? ' · búsqueda' : ''}</div>${monthNav()}
+      <div class="dashboard-balance"><span>Balance del mes</span><strong>${esc(money(b, tot.balance))}</strong></div>
+      <div class="dashboard-totals"><div><span>Ingresos</span><strong class="in">${esc(money(b, tot.income))}</strong></div>
+      <div><span>Gastos</span><strong class="out">${esc(money(b, tot.expense))}</strong></div></div></section>
+      <section class="home-goals"><div class="section-head"><h2>Mis metas</h2>
+        <button class="home-link" data-act="tab" data-k="planes">Ver todas</button></div>
+        ${goalCards ? `<div class="home-goal-list" aria-label="Metas de ahorro">${goalCards}</div>` :
+          '<div class="home-goal-empty"><span>Da el primer paso hacia tu próxima meta.</span><button class="btn small" data-act="goalNew">Crear meta</button></div>'}
+      </section>
+      ${b.txs.some((t) => t.rateUnverified) ? '<p class="warn">Hay movimientos antiguos con tasa histórica sin confirmar. Edita cada movimiento e indica su tasa en GTQ para incluirlo en los informes.</p>' : ''}
       ${due ? `<p class="warn">Tienes ${due} recordatorio(s) pendiente(s). Revísalos en Planes.</p>` : ''}
       ${!Store.state.lastBackup || Store.daysBetween(Store.state.lastBackup, Store.today()) >= 30 ? '<p class="warn">Recuerda descargar una copia JSON en Ajustes.</p>' : ''}
-      <div class="field"><label for="search">Buscar por nota, monto o fecha</label><input id="search" data-change="search" value="${esc(S.search || '')}" placeholder="Nota, monto o AAAA-MM-DD"></div>` + `<section class="summary">
-      <div><span>Ingresos</span><strong class="in">${money(b, tot.income)}</strong></div>
-      <div><span>Gastos</span><strong class="out">${money(b, tot.expense)}</strong></div>
-      <div><span>Balance</span><strong>${money(b, tot.balance)}</strong></div></section>`;
+      <div class="section-head"><h2>Movimientos</h2></div>
+      <div class="field"><label for="search">Buscar por nota, monto o fecha</label><input id="search" data-change="search" value="${esc(S.search || '')}" placeholder="Nota, monto o AAAA-MM-DD"></div>`;
     if (!txs.length) {
       return html + `<div class="empty"><p>No hay movimientos para esta búsqueda en este mes.</p>
         <button class="btn primary" data-act="newTx">Registrar el primero</button></div>`;
@@ -358,7 +393,7 @@
     const goals = b.goals.map((g) => {
       const saved = Store.goalSaved(g);
       const account = Store.acc(b, g.accountId);
-      const pct = g.target > 0 ? Math.min(100, (saved / g.target) * 100) : 0;
+      const pct = Store.goalProgress(g);
       let extra = '';
       if (g.deadline && saved < g.target) {
         const months = Math.max(1, Math.ceil(Store.daysBetween(Store.today(), g.deadline) / 30));
@@ -366,7 +401,7 @@
           : `Para llegar a tiempo: ${money(b, (g.target - saved) / months)} al mes`;
       }
       if (saved >= g.target && g.target > 0) extra = 'Meta cumplida';
-      return `<article class="goal"><div class="goal-head"><span class="goal-emoji" aria-hidden="true">${esc(g.emoji || '🎯')}</span>
+      return `<article class="goal" data-goal-id="${esc(g.id)}" tabindex="-1"><div class="goal-head"><span class="goal-emoji" aria-hidden="true">${esc(g.emoji || '🎯')}</span>
         <div><strong>${esc(g.name)}</strong><small>${money(b, saved)} de ${money(b, g.target)}, ${Math.round(pct)}% · ${account ? esc(account.name) : 'Sin cuenta vinculada'}</small></div></div>
         <div class="bar ${saved >= g.target ? 'done' : ''}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><i style="width:${pct}%"></i></div>
         ${extra ? `<p class="goal-extra">${esc(extra)}</p>` : ''}
@@ -559,6 +594,11 @@
     tab: (d) => { S.tab = d.k; render(); window.scrollTo(0, 0); },
     month: (d) => { S.month = Store.shiftMonth(S.month, Number(d.n)); S.calendarDay = ''; render(); $(`[data-act="month"][data-n="${d.n}"]`).focus(); },
     calendarDay: (d) => { S.calendarDay = d.date; render(); $(`[data-act="calendarDay"][data-date="${d.date}"]`).focus(); },
+    homeGoal: (d) => {
+      S.tab = 'planes'; render();
+      const goal = [...document.querySelectorAll('[data-goal-id]')].find((item) => item.dataset.goalId === d.id);
+      if (goal) { goal.scrollIntoView({ block: 'center' }); goal.focus({ preventScroll: true }); }
+    },
     closeModal,
     newTx: () => openTx(null),
     editTx: (d) => openTx(d.id),

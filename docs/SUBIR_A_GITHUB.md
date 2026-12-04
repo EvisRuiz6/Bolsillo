@@ -1,42 +1,25 @@
 # Cómo subir Bolsillo a GitHub
 
-Esta carpeta ya es un repositorio git con un commit inicial. Solo falta crear el repositorio vacío en GitHub y enviarlo.
-
-## 1. Crear el repositorio en GitHub
-1. Entra a https://github.com/new
-2. Nombre: `bolsillo` (o el que prefieras).
-3. Déjalo **vacío**: no marques README, .gitignore ni licencia (ya vienen incluidos).
-4. Elige Público o Privado y crea el repositorio. (GitHub Pages gratuito requiere repositorio público, salvo en planes de pago.)
-
-## 2. Enviar el código
-Abre una terminal dentro de esta carpeta y ejecuta (cambia `TU-USUARIO`):
+El código fuente vive desglosado en el repositorio [EvisRuiz6/Bolsillo](https://github.com/EvisRuiz6/Bolsillo).
+Para contribuir, trabaja en una rama y revisa el destino antes de publicar:
 
 ```bash
-git config user.name  "Tu Nombre"
-git config user.email "tu-correo@ejemplo.com"
-# junta los commits en uno solo, con tu nombre como autor
-git reset --soft $(git rev-list --max-parents=0 HEAD)
-git commit --amend --reset-author -m "Bolsillo 1.0"
-
-git remote add origin https://github.com/TU-USUARIO/bolsillo.git
-git push -u origin main
+git remote -v
+git status
+git push -u origin NOMBRE-DE-TU-RAMA
 ```
 
-Con GitHub CLI también sirve, en un solo paso:
+Después abre una solicitud de cambios hacia `main`. No hace falta reescribir el historial.
 
-```bash
-gh repo create bolsillo --public --source=. --push
-```
-
-## 3. Publicar la app (GitHub Pages)
+## 1. Publicar la app (GitHub Pages)
 1. En el repositorio: **Settings, Pages**.
 2. En **Source** elige **GitHub Actions**.
 3. Ve a la pestaña **Actions**: el flujo "Publicar en GitHub Pages" se ejecuta solo en cada push a `main`.
-4. Al terminar, la app queda en `https://TU-USUARIO.github.io/bolsillo/`.
+4. Al terminar, la app queda en `https://TU-USUARIO.github.io/bolsillo/` si Pages está habilitado para ese repositorio.
 
 Abre esa dirección en el teléfono y usa "Agregar a la pantalla de inicio": desde ahí funciona sin conexión.
 
-## 4. Pruebas automáticas
+## 2. Pruebas automáticas
 El flujo "Pruebas" corre `npm test` en cada push y pull request. Puedes ejecutarlo local con `npm test` (Node 18 o superior).
 
 ## Antes de publicar
