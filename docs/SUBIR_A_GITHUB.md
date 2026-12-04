@@ -14,7 +14,9 @@ Abre una terminal dentro de esta carpeta y ejecuta (cambia `TU-USUARIO`):
 ```bash
 git config user.name  "Tu Nombre"
 git config user.email "tu-correo@ejemplo.com"
-git commit --amend --reset-author --no-edit   # pone tu nombre en el commit inicial
+# junta los commits en uno solo, con tu nombre como autor
+git reset --soft $(git rev-list --max-parents=0 HEAD)
+git commit --amend --reset-author -m "Bolsillo 1.0"
 
 git remote add origin https://github.com/TU-USUARIO/bolsillo.git
 git push -u origin main
