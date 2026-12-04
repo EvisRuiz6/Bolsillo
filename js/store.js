@@ -3,7 +3,9 @@
   'use strict';
 
   const KEY = 'bolsillo.datos.v1';
-  const VERSION = 1;
+  const VERSION = 3;
+  const MIGRATION_BACKUP_KEY = 'bolsillo.datos.antes-gtq.v1';
+  const RATE_MIGRATION_BACKUP_KEY = 'bolsillo.datos.antes-tasas.v2';
 
   const CURRENCIES = {
     USD: 'Dólar estadounidense', EUR: 'Euro', GBP: 'Libra esterlina', JPY: 'Yen japonés',
@@ -11,10 +13,6 @@
     HNL: 'Lempira hondureño', CRC: 'Colón costarricense', COP: 'Peso colombiano',
     ARS: 'Peso argentino', CLP: 'Peso chileno', PEN: 'Sol peruano', BRL: 'Real brasileño',
     UYU: 'Peso uruguayo', CNY: 'Yuan chino', INR: 'Rupia india'
-  };
-  const REGION_CURRENCY = {
-    GT: 'GTQ', MX: 'MXN', ES: 'EUR', US: 'USD', AR: 'ARS', CO: 'COP', CL: 'CLP', PE: 'PEN',
-    BR: 'BRL', HN: 'HNL', CR: 'CRC', UY: 'UYU', CA: 'CAD', GB: 'GBP', JP: 'JPY', CN: 'CNY', IN: 'INR'
   };
   const ACCOUNT_TYPES = {
     cash: { label: 'Efectivo', icon: '💵' },
@@ -41,13 +39,30 @@
     const d = new Date(y, m - 1 + n, 1);
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
   };
-
-  function guessCurrency() {
-    try {
-      const region = (navigator.language || '').split('-')[1];
-      return REGION_CURRENCY[(region || '').toUpperCase()] || 'USD';
-    } catch (e) { return 'USD'; }
+  const OLD_CSV_COLUMNS = ['id', 'type', 'amount', 'date', 'accountId', 'toAccountId', 'toAmount', 'categoryId', 'memberId', 'note', 'tags', 'baseRate', 'createdAt'];
+  const CSV_COLUMNS = [...OLD_CSV_COLUMNS, 'rateUnverified', 'previousBaseRate'];
+  function csvRows(text) {
+    const rows = [], row = [];
+    let value = '', quoted = false, closed = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (quoted) {
+        if (c === '"' && text[i + 1] === '"') { value += '"'; i++; }
+        else if (c === '"') { quoted = false; closed = true; }
+        else value += c;
+      } else if (c === '"' && !value && !closed) quoted = true;
+      else if (c === ',' || c === '\n' || c === '\r') {
+        row.push(value); value = ''; closed = false;
+        if (c !== ',') { rows.push(row.splice(0)); if (c === '\r' && text[i + 1] === '\n') i++; }
+      } else if (closed || c === '"') throw new Error('CSV mal formado.');
+      else value += c;
+    }
+    if (quoted) throw new Error('CSV mal formado.');
+    if (value || row.length || closed) { row.push(value); rows.push(row); }
+    return rows;
   }
+
+  function guessCurrency() { return 'GTQ'; }
 
   /* ---------- fábricas ---------- */
   function defaultCategories() {
@@ -74,13 +89,14 @@
       rates: {},
       txs: [],
       budgets: { total: 0, byCategory: {} },
-      goals: []
+      goals: [],
+      recurrences: []
     };
   }
 
   function freshState() {
     const book = newBook('Vida', guessCurrency(), '🌱');
-    return { version: VERSION, activeBook: book.id, books: [book] };
+    return { version: VERSION, activeBook: book.id, books: [book], firstRunGuidePending: true };
   }
 
   /* ---------- persistencia ---------- */
@@ -90,19 +106,78 @@
     uid, round2, iso, parse, today, addDays, daysBetween, monthRange, shiftMonth, newBook,
 
     load() {
-      let data = null;
-      try { data = JSON.parse(localStorage.getItem(KEY)); } catch (e) { data = null; }
-      this.state = this.validate(data) ? data : freshState();
+      const raw = localStorage.getItem(KEY);
+      if (raw === null) {
+        this.state = freshState();
+      } else {
+        let data;
+        try { data = JSON.parse(raw); } catch (e) { throw new Error('Los datos guardados no son JSON válido. No se han sobrescrito.'); }
+        if (!this.validate(data)) throw new Error('Los datos guardados no son válidos. No se han sobrescrito.');
+        if (data.version > VERSION) throw new Error('Los datos pertenecen a una versión más reciente. No se han sobrescrito.');
+        if (!data.version || data.version < VERSION) {
+          const backupKey = data.version === 2 ? RATE_MIGRATION_BACKUP_KEY : MIGRATION_BACKUP_KEY;
+          if (localStorage.getItem(backupKey) === null) localStorage.setItem(backupKey, raw);
+          this.migrate(data);
+          localStorage.setItem(KEY, JSON.stringify(data));
+        }
+        this.state = data;
+      }
       this.normalize();
+      this.lastSaved = raw === null ? null : JSON.stringify(this.state);
       return this.state;
     },
+    migrate(data) {
+      const version = data.version || 1;
+      data.books.forEach((b) => {
+        const old = b.currency;
+        b.rates = b.rates || {};
+        b.rateHistory = b.rateHistory || {};
+        if (version < 2) b.txs.forEach((t) => {
+          const a = b.accounts.find((x) => x.id === t.accountId);
+          const rate = a && (a.currency === old ? 1 : b.rates[a.currency]);
+          if (a && old !== 'GTQ' && a.currency !== old) {
+            if (t.type !== 'transfer') {
+              if (Number.isFinite(rate) && rate > 0) t.previousBaseRate = rate;
+              t.rateUnverified = true;
+            }
+          } else if (Number.isFinite(rate) && rate > 0) t.baseRate = rate;
+        });
+        if (version < 2 && old !== 'GTQ') {
+          b.previousCurrency = old;
+          b.previousRates = { ...b.rates };
+          b.currency = 'GTQ';
+          b.accounts.forEach((a) => { if (a.currency === old) a.currency = 'GTQ'; });
+          b.rates = {};
+          b.rateHistory = {};
+        }
+        if (version === 2 && b.previousCurrency && b.previousCurrency !== 'GTQ') {
+          b.txs.forEach((t) => {
+            const a = b.accounts.find((x) => x.id === t.accountId);
+            if (a && a.currency !== 'GTQ' && t.type !== 'transfer') t.rateUnverified = true;
+          });
+        }
+      });
+      data.version = VERSION;
+    },
     save() {
-      try { localStorage.setItem(KEY, JSON.stringify(this.state)); return true; }
+      try {
+        const serialized = JSON.stringify(this.state);
+        localStorage.setItem(KEY, serialized);
+        this.lastSaved = serialized;
+        return true;
+      }
       catch (e) { return false; }
     },
     validate(d) {
       return !!(d && typeof d === 'object' && Array.isArray(d.books) && d.books.length &&
-        d.books.every((b) => b && Array.isArray(b.accounts) && Array.isArray(b.txs) && b.currency));
+        d.books.every((b) => b && typeof b.id === 'string' && typeof b.currency === 'string' &&
+          Array.isArray(b.accounts) && b.accounts.every((a) => a && typeof a.id === 'string' && typeof a.currency === 'string' && Number.isFinite(a.initial)) &&
+          Array.isArray(b.txs) && b.txs.every((t) => t && typeof t.id === 'string' && typeof t.date === 'string' &&
+            /^\d{4}-\d{2}-\d{2}$/.test(t.date) && iso(parse(t.date)) === t.date && Number.isFinite(t.amount) && t.amount > 0 &&
+            ['income', 'expense', 'transfer'].includes(t.type) && typeof t.accountId === 'string') &&
+          (!b.goals || (Array.isArray(b.goals) && b.goals.every((g) => g && Number.isFinite(g.target) && Number.isFinite(g.saved) &&
+            (!g.history || (Array.isArray(g.history) && g.history.every((h) => h && Number.isFinite(h.amount))))))) &&
+          (!b.recurrences || Array.isArray(b.recurrences))));
     },
     normalize() {
       const s = this.state;
@@ -115,22 +190,82 @@
         b.budgets = b.budgets || { total: 0, byCategory: {} };
         b.budgets.byCategory = b.budgets.byCategory || {};
         b.goals = b.goals || [];
+        b.recurrences = b.recurrences || [];
         b.emoji = b.emoji || '📒';
       });
       if (!s.books.some((b) => b.id === s.activeBook)) s.activeBook = s.books[0].id;
     },
     book() { return this.state.books.find((b) => b.id === this.state.activeBook); },
     exportJSON() { return JSON.stringify(this.state, null, 2); },
+    exportCSV(book) {
+      const escape = (v) => {
+        let text = String(v == null ? '' : v);
+        if (/^['=+\-@\t\r]/.test(text)) text = "'" + text;
+        return '"' + text.replace(/"/g, '""') + '"';
+      };
+      return [CSV_COLUMNS.join(','), ...book.txs.map((t) => CSV_COLUMNS.map((key) => {
+        let value = key === 'tags' ? JSON.stringify(t.tags || []) : t[key];
+        if (key === 'toAmount' && t.type === 'transfer' && value == null) {
+          const from = this.acc(book, t.accountId), to = this.acc(book, t.toAccountId);
+          if (from && to && from.currency === to.currency) value = t.amount;
+        }
+        return escape(value);
+      }).join(','))].join('\r\n');
+    },
+    importCSV(book, text) {
+      let rows;
+      try { rows = csvRows(text.replace(/^\uFEFF/, '')); } catch (e) { return e.message; }
+      if (!rows.length) return 'El CSV está vacío.';
+      const oldFormat = rows[0].join(',') === OLD_CSV_COLUMNS.join(',');
+      const columns = oldFormat ? OLD_CSV_COLUMNS : CSV_COLUMNS;
+      if (rows[0].join(',') !== columns.join(',')) return 'Las columnas del CSV no coinciden con el formato de Bolsillo.';
+      const ids = new Set(book.txs.map((t) => t.id)), records = [];
+      for (let i = 1; i < rows.length; i++) {
+        const row = rows[i];
+        if (row.length !== columns.length) return `La fila ${i + 1} tiene columnas incorrectas.`;
+        const t = {};
+        columns.forEach((key, j) => { t[key] = row[j].replace(/^'(?=['=+\-@\t\r])/, ''); });
+        const account = this.acc(book, t.accountId), category = this.cat(book, t.categoryId);
+        const amount = Number(t.amount), toAmount = t.toAmount ? Number(t.toAmount) : null, rate = t.baseRate ? Number(t.baseRate) : null;
+        const previousRate = t.previousBaseRate ? Number(t.previousBaseRate) : null;
+        let tags;
+        try { tags = JSON.parse(t.tags); } catch (e) { return `Etiquetas inválidas en la fila ${i + 1}.`; }
+        if (!t.id || ids.has(t.id) || !account || !['expense', 'income', 'transfer'].includes(t.type) ||
+            !Number.isFinite(amount) || amount <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(t.date) || iso(parse(t.date)) !== t.date ||
+            !Array.isArray(tags) || !tags.every((tag) => typeof tag === 'string') ||
+            (rate !== null && (!Number.isFinite(rate) || rate <= 0)) ||
+            (previousRate !== null && (!Number.isFinite(previousRate) || previousRate <= 0)) ||
+            (!oldFormat && !['', 'true', 'false'].includes(t.rateUnverified)) ||
+            (t.type === 'transfer' ? (!this.acc(book, t.toAccountId) || t.accountId === t.toAccountId || !Number.isFinite(toAmount) || toAmount <= 0)
+              : (!category || category.type !== t.type))) return `Datos inválidos o identificador duplicado en la fila ${i + 1}.`;
+        ids.add(t.id);
+        const record = { id: t.id, type: t.type, amount, date: t.date, accountId: t.accountId, note: t.note, tags,
+          createdAt: Number(t.createdAt) || Date.now() };
+        if (rate !== null) record.baseRate = rate;
+        if (previousRate !== null) record.previousBaseRate = previousRate;
+        if (t.rateUnverified === 'true' || (oldFormat && book.previousCurrency && account.currency !== book.currency && t.type !== 'transfer')) record.rateUnverified = true;
+        if (t.memberId) record.memberId = t.memberId;
+        if (t.type === 'transfer') { record.toAccountId = t.toAccountId; record.toAmount = toAmount; }
+        else record.categoryId = t.categoryId;
+        records.push(record);
+      }
+      book.txs.push(...records);
+      records.forEach((t) => t.tags.forEach((tag) => { if (!book.tags.includes(tag)) book.tags.push(tag); }));
+      return null;
+    },
     importJSON(text) {
       let data;
       try { data = JSON.parse(text); } catch (e) { return 'El archivo no es un JSON válido.'; }
       if (!this.validate(data)) return 'El archivo no parece una copia de seguridad de Bolsillo.';
+      if (data.version > VERSION) return 'La copia pertenece a una versión más reciente.';
+      if (!data.version || data.version < VERSION) this.migrate(data);
+      const previous = this.state;
       this.state = data;
       this.normalize();
-      this.save();
+      if (!this.save()) { this.state = previous; return 'No se pudo guardar la copia. Los datos anteriores permanecen intactos.'; }
       return null;
     },
-    reset() { this.state = freshState(); this.save(); },
+    reset() { this.state = freshState(); },
 
     /* ---------- búsquedas ---------- */
     acc(book, id) { return book.accounts.find((a) => a.id === id); },
@@ -138,12 +273,33 @@
     member(book, id) { return book.members.find((m) => m.id === id); },
 
     /* ---------- monedas ---------- */
-    rate(book, code) { return code === book.currency ? 1 : (book.rates[code] > 0 ? book.rates[code] : 1); },
-    hasRate(book, code) { return code === book.currency || book.rates[code] > 0; },
+    rate(book, code) { return code === book.currency ? 1 : (Number.isFinite(book.rates[code]) && book.rates[code] > 0 ? book.rates[code] : NaN); },
+    hasRate(book, code) { return Number.isFinite(this.rate(book, code)); },
+    rateAt(book, code, date) {
+      if (code === book.currency) return 1;
+      const history = book.rateHistory && book.rateHistory[code];
+      if (!date || !history || !history.length) return this.rate(book, code);
+      const entries = history.filter((entry) => entry.date <= date);
+      return entries.length && entries[entries.length - 1].rate > 0 ? entries[entries.length - 1].rate : NaN;
+    },
+    setRate(book, code, rate, date) {
+      this.freezeRates(book);
+      book.rateHistory = book.rateHistory || {};
+      if (!book.rateHistory[code]) {
+        book.rateHistory[code] = [];
+        if (this.hasRate(book, code)) book.rateHistory[code].push({ date: '0000-01-01', rate: book.rates[code] });
+      }
+      book.rateHistory[code].push({ date: date || today(), rate: rate || null });
+      book.rateHistory[code].sort((a, b) => a.date.localeCompare(b.date));
+      if (rate) book.rates[code] = rate; else delete book.rates[code];
+      this.freezeRates(book);
+    },
     convert(book, amount, from) { return amount * this.rate(book, from); },
     convertTo(book, amount, from, to) { return this.convert(book, amount, from) / this.rate(book, to); },
     fmt(book, amount, currency) {
       const c = currency || book.currency;
+      if (!Number.isFinite(amount)) return 'No disponible';
+      if (c === 'GTQ') return 'Q' + new Intl.NumberFormat('es-GT', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount);
       try {
         return new Intl.NumberFormat('es', { style: 'currency', currency: c, currencyDisplay: 'narrowSymbol', useGrouping: 'always' }).format(amount);
       } catch (e) { return round2(amount).toFixed(2) + ' ' + c; }
@@ -158,16 +314,55 @@
         else if (t.type === 'expense' && t.accountId === acc.id) bal -= t.amount;
         else if (t.type === 'transfer') {
           if (t.accountId === acc.id) bal -= t.amount;
-          if (t.toAccountId === acc.id) bal += (t.toAmount != null ? t.toAmount : t.amount);
+          if (t.toAccountId === acc.id) {
+            const from = this.acc(book, t.accountId);
+            bal += t.toAmount != null ? t.toAmount : (from && from.currency === acc.currency ? t.amount : NaN);
+          }
         }
       }
       return round2(bal);
+    },
+    goalSaved(goal) {
+      return round2((Number(goal.saved) || 0) + (goal.history || []).reduce((sum, item) => sum + item.amount, 0));
+    },
+    allocated(book, accountId) {
+      return round2(book.goals.filter((g) => g.accountId === accountId).reduce((sum, g) => sum + this.goalSaved(g), 0));
+    },
+    goalContribution(book, goal, amount, date) {
+      const account = this.acc(book, goal.accountId);
+      if (!account || account.currency !== book.currency) return 'Elige una cuenta en la moneda del libro.';
+      if (!Number.isFinite(this.balance(book, account))) return 'El saldo es desconocido; revisa las transferencias antiguas de esta cuenta.';
+      if (!Number.isFinite(amount) || !amount) return 'Escribe un monto distinto de cero.';
+      amount = round2(amount);
+      if (!amount) return 'El monto debe ser al menos un centavo.';
+      if (this.goalSaved(goal) + amount < -0.001) return 'El retiro supera lo ahorrado en esta meta.';
+      if (amount > 0 && this.allocated(book, account.id) + amount > this.balance(book, account) + 0.001) return 'El aporte supera el saldo disponible de la cuenta.';
+      goal.history = goal.history || [];
+      goal.history.push({ id: uid(), date: date || today(), amount });
+      return null;
+    },
+    applyRecurrence(book, rule, asOf) {
+      if (rule.nextDate > (asOf || today())) return 'Este recordatorio todavía no está pendiente.';
+      const account = this.acc(book, rule.accountId), category = this.cat(book, rule.categoryId);
+      if (!account || !category || category.type !== rule.type) return 'La cuenta o categoría del recordatorio ya no existe.';
+      if (!Number.isFinite(rule.amount) || rule.amount <= 0) return 'El monto del recordatorio no es válido.';
+      if (!['weekly', 'monthly'].includes(rule.frequency) || !/^\d{4}-\d{2}-\d{2}$/.test(rule.nextDate) || !(rule.day >= 1 && rule.day <= 31)) return 'La frecuencia o fecha del recordatorio no es válida.';
+      if (!this.hasRate(book, account.currency)) return 'Configura la tasa de la cuenta antes de registrar el movimiento.';
+      book.txs.push({ id: uid(), type: rule.type, amount: rule.amount, accountId: account.id, categoryId: category.id,
+        memberId: rule.memberId, date: rule.nextDate, note: rule.note || '', tags: [], baseRate: this.rate(book, account.currency), createdAt: Date.now() });
+      if (rule.frequency === 'weekly') rule.nextDate = addDays(rule.nextDate, 7);
+      else if (rule.frequency === 'monthly') {
+        const ym = shiftMonth(rule.nextDate.slice(0, 7), 1);
+        const last = Number(monthRange(ym).to.slice(-2));
+        rule.nextDate = `${ym}-${pad(Math.min(rule.day, last))}`;
+      }
+      return null;
     },
     /** Patrimonio en la moneda del libro: activos (saldos positivos), pasivos (saldos negativos) y neto. */
     netWorth(book, upTo) {
       let assets = 0, liabilities = 0;
       for (const a of book.accounts) {
-        const v = this.convert(book, this.balance(book, a, upTo), a.currency);
+        const v = this.balance(book, a, upTo) * this.rateAt(book, a.currency, upTo);
         if (v >= 0) assets += v; else liabilities += -v;
       }
       return { assets: round2(assets), liabilities: round2(liabilities), net: round2(assets - liabilities) };
@@ -175,8 +370,19 @@
 
     /* ---------- análisis ---------- */
     txValue(book, tx) {
+      if (tx.rateUnverified) return NaN;
       const a = this.acc(book, tx.accountId);
-      return this.convert(book, tx.amount, a ? a.currency : book.currency);
+      if (Number.isFinite(tx.baseRate) && tx.baseRate > 0) return tx.amount * tx.baseRate;
+      if (!a) return NaN;
+      return this.convert(book, tx.amount, a.currency);
+    },
+    freezeRates(book) {
+      book.txs.forEach((tx) => {
+        if (tx.rateUnverified || tx.baseRate != null) return;
+        const a = this.acc(book, tx.accountId);
+        const rate = a && this.rate(book, a.currency);
+        if (Number.isFinite(rate)) tx.baseRate = rate;
+      });
     },
     query(book, f) {
       f = f || {};
@@ -186,7 +392,8 @@
         (!f.categoryId || t.categoryId === f.categoryId) &&
         (!f.accountId || t.accountId === f.accountId || t.toAccountId === f.accountId) &&
         (!f.memberId || t.memberId === f.memberId) &&
-        (!f.tag || (t.tags || []).includes(f.tag)));
+        (!f.tag || (t.tags || []).includes(f.tag)) &&
+        (!f.search || [t.note || '', String(t.amount), t.date].some((v) => v.toLowerCase().includes(f.search.toLowerCase()))));
     },
     totals(book, txs) {
       let income = 0, expense = 0;
@@ -196,12 +403,26 @@
       }
       return { income: round2(income), expense: round2(expense), balance: round2(income - expense) };
     },
+    calendarMonth(book, ym) {
+      const { from, to } = monthRange(ym);
+      const groups = new Map();
+      this.query(book, { from, to }).forEach((tx) => {
+        if (!groups.has(tx.date)) groups.set(tx.date, []);
+        groups.get(tx.date).push(tx);
+      });
+      const days = [];
+      for (let date = from; date <= to; date = addDays(date, 1)) {
+        const txs = groups.get(date) || [];
+        days.push({ date, count: txs.length, ...this.totals(book, txs) });
+      }
+      return { offset: (parse(from).getDay() + 6) % 7, days };
+    },
     byCategory(book, txs, type) {
       const map = new Map();
       for (const t of txs) {
         if (t.type !== type) continue;
         const k = t.categoryId || '';
-        map.set(k, (map.get(k) || 0) + this.txValue(book, t));
+        map.set(k, (map.has(k) ? map.get(k) : 0) + this.txValue(book, t));
       }
       return [...map].map(([id, value]) => ({ id, value: round2(value) })).sort((a, b) => b.value - a.value);
     },
@@ -233,7 +454,8 @@
         if (c && c.budget === false) continue;
         const v = this.txValue(book, t);
         total += v;
-        byCat[t.categoryId || ''] = (byCat[t.categoryId || ''] || 0) + v;
+        const key = t.categoryId || '';
+        byCat[key] = (Object.prototype.hasOwnProperty.call(byCat, key) ? byCat[key] : 0) + v;
       }
       return { total: round2(total), byCat };
     }

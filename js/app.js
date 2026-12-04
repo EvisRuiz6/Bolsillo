@@ -15,21 +15,24 @@
 
   const ICONS = {
     diario: '<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3V4z"/><path d="M9 8h6"/>',
+    calendario: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 10h18M8 14h2M14 14h2M8 18h2"/>',
     analisis: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
     cuentas: '<rect x="3" y="6" width="18" height="13" rx="3"/><path d="M16 12.5h2M3 9l12-4"/>',
     planes: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5"/>',
     ajustes: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>'
   };
-  const TABS = [['diario', 'Diario'], ['analisis', 'Análisis'], ['cuentas', 'Cuentas'], ['planes', 'Planes'], ['ajustes', 'Ajustes']];
+  const TABS = [['diario', 'Diario'], ['calendario', 'Calendario'], ['analisis', 'Análisis'], ['cuentas', 'Cuentas'], ['planes', 'Planes'], ['ajustes', 'Ajustes']];
 
   /* ---------- estado de la interfaz ---------- */
   const nowMonth = Store.today().slice(0, 7);
   const S = {
     tab: 'diario',
     month: nowMonth,
+    calendarDay: '',
     stats: { preset: 'month', from: '', to: '', type: 'expense', sel: '', filters: {} }
   };
   let T = null; // borrador del movimiento en edición
+  let initialGuideOpen = false;
 
   /* ---------- modal y avisos ---------- */
   function openModal(html) {
@@ -42,6 +45,11 @@
     $('#modal').hidden = true;
     document.body.classList.remove('modal-open');
     T = null;
+    if (initialGuideOpen) {
+      initialGuideOpen = false;
+      Store.state.firstRunGuidePending = false;
+      commit();
+    }
   }
   let toastTimer;
   function toast(msg) {
@@ -52,8 +60,31 @@
     toastTimer = setTimeout(() => { t.hidden = true; }, 2800);
   }
   function commit() {
-    if (!Store.save()) toast('No se pudo guardar. Revisa el espacio del navegador.');
+    if (Store.lastSaved) {
+      const previous = JSON.parse(Store.lastSaved);
+      for (const book of Store.state.books) {
+        const old = previous.books.find((item) => item.id === book.id);
+        for (const account of book.accounts) {
+          const beforeAccount = old && Store.acc(old, account.id);
+          const before = beforeAccount ? Math.max(0, Store.allocated(old, account.id) - Store.balance(old, beforeAccount)) : 0;
+          const after = Math.max(0, Store.allocated(book, account.id) - Store.balance(book, account));
+          if ((!Number.isFinite(after) && Number.isFinite(before) && Store.allocated(book, account.id) > 0) || after > before + 0.001) {
+            Store.state = previous;
+            toast('La operación dejaría sin respaldo el dinero reservado en metas.');
+            render();
+            return false;
+          }
+        }
+      }
+    }
+    if (!Store.save()) {
+      if (Store.lastSaved) Store.state = JSON.parse(Store.lastSaved);
+      toast('No se pudo guardar; se restauraron los últimos datos guardados. Revisa el espacio del navegador.');
+      render();
+      return false;
+    }
     render();
+    return true;
   }
 
   /* ---------- formularios genéricos ---------- */
@@ -109,7 +140,7 @@
 
   /* ---------- vistas ---------- */
   function header(b) {
-    const titles = { diario: 'Diario', analisis: 'Análisis', cuentas: 'Cuentas', planes: 'Planes', ajustes: 'Ajustes' };
+    const titles = { diario: 'Diario', calendario: 'Calendario', analisis: 'Análisis', cuentas: 'Cuentas', planes: 'Planes', ajustes: 'Ajustes' };
     return `<header class="top">
       <button class="book-pill" data-act="books" aria-label="Cambiar de libro. Actual: ${esc(b.name)}"><span aria-hidden="true">${esc(b.emoji)}</span>${esc(b.name)}</button>
       <h1>${titles[S.tab]}</h1></header>`;
@@ -147,16 +178,21 @@
 
   function viewDiario(b) {
     const { from, to } = Store.monthRange(S.month);
-    const txs = Store.query(b, { from, to }).sort(byDateDesc);
+    const txs = Store.query(b, { from, to, search: S.search }).sort(byDateDesc);
     const tot = Store.totals(b, txs);
-    let html = monthNav() + `<section class="summary">
+    const due = b.recurrences.filter((r) => r.nextDate <= Store.today()).length;
+    let html = monthNav() + `${b.txs.some((t) => t.rateUnverified) ? '<p class="warn">Hay movimientos antiguos con tasa histórica sin confirmar. Edita cada movimiento e indica su tasa en GTQ para incluirlo en los informes.</p>' : ''}
+      ${due ? `<p class="warn">Tienes ${due} recordatorio(s) pendiente(s). Revísalos en Planes.</p>` : ''}
+      ${!Store.state.lastBackup || Store.daysBetween(Store.state.lastBackup, Store.today()) >= 30 ? '<p class="warn">Recuerda descargar una copia JSON en Ajustes.</p>' : ''}
+      <div class="field"><label for="search">Buscar por nota, monto o fecha</label><input id="search" data-change="search" value="${esc(S.search || '')}" placeholder="Nota, monto o AAAA-MM-DD"></div>` + `<section class="summary">
       <div><span>Ingresos</span><strong class="in">${money(b, tot.income)}</strong></div>
       <div><span>Gastos</span><strong class="out">${money(b, tot.expense)}</strong></div>
       <div><span>Balance</span><strong>${money(b, tot.balance)}</strong></div></section>`;
     if (!txs.length) {
-      return html + `<div class="empty"><p>No hay movimientos en este mes.</p>
+      return html + `<div class="empty"><p>No hay movimientos para esta búsqueda en este mes.</p>
         <button class="btn primary" data-act="newTx">Registrar el primero</button></div>`;
     }
+
     let day = '';
     for (const t of txs) {
       if (t.date !== day) {
@@ -168,6 +204,46 @@
       html += txRow(b, t);
     }
     return html + '</section>';
+  }
+
+  function selectedCalendarDay() {
+    if (S.calendarDay.slice(0, 7) === S.month) return S.calendarDay;
+    return Store.today().slice(0, 7) === S.month ? Store.today() : Store.monthRange(S.month).from;
+  }
+
+  function viewCalendario(b) {
+    const selected = selectedCalendarDay();
+    const { offset, days } = Store.calendarMonth(b, S.month);
+    const txs = Store.query(b, { from: selected, to: selected }).sort(byDateDesc);
+    const totals = Store.totals(b, txs);
+    const weekdays = [['L', 'lunes'], ['M', 'martes'], ['X', 'miércoles'], ['J', 'jueves'], ['V', 'viernes'], ['S', 'sábado'], ['D', 'domingo']];
+    const compactAmount = (value) => Number.isFinite(value)
+      ? new Intl.NumberFormat('es-GT', { minimumFractionDigits: Number.isInteger(value) ? 0 : 2, maximumFractionDigits: 2 }).format(value)
+      : '?';
+    const cells = days.map((day) => {
+      const income = money(b, day.income), expense = money(b, day.expense);
+      const label = `${dayLabel(day.date)}. Ingresos ${income}. Gastos ${expense}. ${day.count} movimientos.`;
+      const amounts = [
+        day.income !== 0 ? `<span class="in">I ${esc(compactAmount(day.income))}</span>` : '',
+        day.expense !== 0 ? `<span class="out">G ${esc(compactAmount(day.expense))}</span>` : ''
+      ].join('');
+      return `<button class="calendar-day ${day.date === selected ? 'selected' : ''}" data-act="calendarDay" data-date="${esc(day.date)}"
+        aria-label="${esc(label)}" title="${esc(label)}" aria-pressed="${day.date === selected}">
+        <strong>${Number(day.date.slice(-2))}</strong>${amounts || '<span class="calendar-empty" aria-hidden="true">—</span>'}</button>`;
+    }).join('');
+    return monthNav() + `<p class="hint">I = ingresos, G = gastos (${esc(b.currency)}); — = sin ingresos ni gastos, ? = tasa no disponible. Selecciona un día para ver los importes completos. Las transferencias no se suman.</p>
+      <div class="calendar-grid" role="group" aria-label="Calendario de ${esc(monthLabel(S.month))}">
+        ${weekdays.map(([short, full]) => `<span class="calendar-weekday" aria-label="${full}">${short}</span>`).join('')}
+        ${'<span aria-hidden="true"></span>'.repeat(offset)}${cells}</div>
+      <section class="calendar-detail" aria-live="polite">
+        <h2>${esc(dayLabel(selected))}</h2>
+        <section class="summary compact">
+          <div><span>Ingresos</span><strong class="in">${esc(money(b, totals.income))}</strong></div>
+          <div><span>Gastos</span><strong class="out">${esc(money(b, totals.expense))}</strong></div>
+          <div><span>Balance del día</span><strong>${esc(money(b, totals.balance))}</strong></div>
+        </section>
+        ${txs.length ? txs.map((t) => txRow(b, t)).join('') : '<p class="hint">No hay movimientos este día.</p>'}
+      </section>`;
   }
 
   /* --- análisis --- */
@@ -227,7 +303,8 @@
             <small>${Math.round((c.value / total) * 100)}%</small><strong>${money(b, c.value)}</strong></button></li>`;
         }).join('')}</ul>
         <h3 class="sub">Tendencia</h3>${Charts.line(series, { zero: true, format: (v) => money(b, v), aria: 'Tendencia de ' + (st.type === 'expense' ? 'gastos' : 'ingresos') })}`
-        : '<div class="empty"><p>No hay datos para este periodo y estos filtros.</p></div>'}`;
+        : !Number.isFinite(total) ? '<p class="warn">No se puede calcular este informe: falta confirmar o configurar una tasa de cambio.</p>'
+          : '<div class="empty"><p>No hay datos para este periodo y estos filtros.</p></div>'}`;
   }
 
   /* --- cuentas --- */
@@ -243,16 +320,18 @@
     const missing = [...new Set(b.accounts.map((a) => a.currency))].filter((c) => !Store.hasRate(b, c));
     const rows = b.accounts.map((a) => {
       const bal = Store.balance(b, a);
+      const allocated = Store.allocated(b, a.id);
       const type = Store.ACCOUNT_TYPES[a.type] || Store.ACCOUNT_TYPES.cash;
       return `<button class="acct" data-act="editAccount" data-id="${a.id}">
         <span class="tx-icon" aria-hidden="true">${type.icon}</span>
-        <span class="tx-main"><span class="tx-title">${esc(a.name)}</span><span class="tx-sub">${esc(type.label)}, ${esc(a.currency)}</span></span>
+        <span class="tx-main"><span class="tx-title">${esc(a.name)}</span><span class="tx-sub">${esc(type.label)}, ${esc(a.currency)}${allocated ? ' · Reservado: ' + esc(money(b, allocated, a.currency)) + ' · Disponible: ' + esc(money(b, bal - allocated, a.currency)) : ''}</span></span>
         <span class="tx-amt ${bal < 0 ? 'out' : ''}">${money(b, bal, a.currency)}</span></button>`;
     }).join('');
     return `<section class="hero"><span>Patrimonio neto</span><strong>${money(b, nw.net)}</strong>
       <div class="two-num"><span>Activos <b class="in">${money(b, nw.assets)}</b></span><span>Pasivos <b class="out">${money(b, nw.liabilities)}</b></span></div></section>
       ${Charts.line(points, { format: (v) => money(b, v), aria: 'Evolución del patrimonio neto, últimos 6 meses' })}
-      ${missing.length ? `<p class="warn">Falta la tasa de cambio de ${esc(missing.join(', '))}. Agrégala en Ajustes, Monedas, para que el patrimonio sea exacto.</p>` : ''}
+      ${missing.length ? `<p class="warn">Falta la tasa de cambio de ${esc(missing.join(', '))}. No se calcula el patrimonio hasta definirla en Ajustes.</p>` : ''}
+      ${b.accounts.some((a) => !Number.isFinite(Store.balance(b, a))) ? '<p class="warn">Hay una transferencia antigua sin monto recibido. Edita ese movimiento para recuperar el saldo.</p>' : ''}
       <div class="section-head"><h2>Mis cuentas</h2><button class="btn small" data-act="newAccount">Nueva cuenta</button></div>
       <div class="list">${rows}</div>`;
   }
@@ -264,44 +343,53 @@
     const isNow = S.month === nowMonth;
     const daysLeft = isNow ? Math.max(1, Store.daysBetween(Store.today(), Store.monthRange(S.month).to) + 1) : 0;
     const bar = (used, limit) => {
+      if (!Number.isFinite(used)) return '<p class="hint">No disponible: falta confirmar una tasa histórica.</p>';
       const pct = limit > 0 ? Math.min(100, (used / limit) * 100) : 0;
       return `<div class="bar ${limit > 0 && used > limit ? 'over' : ''}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><i style="width:${pct}%"></i></div>`;
     };
     const catRows = b.categories.filter((c) => c.type === 'expense' && c.budget !== false).map((c) => {
-      const lim = b.budgets.byCategory[c.id] || 0, used = spent.byCat[c.id] || 0;
-      if (!lim && !used) return '';
+      const lim = b.budgets.byCategory[c.id] || 0, used = Object.prototype.hasOwnProperty.call(spent.byCat, c.id) ? spent.byCat[c.id] : 0;
+      if (!lim && !used && Number.isFinite(used)) return '';
       return `<button class="plan-row" data-act="budgetCat" data-id="${c.id}">
         <span>${esc(c.icon)} ${esc(c.name)}</span><small>${money(b, used)}${lim ? ' de ' + money(b, lim) : ''}</small>${lim ? bar(used, lim) : ''}</button>`;
     }).join('');
-    const unset = b.categories.filter((c) => c.type === 'expense' && c.budget !== false && !b.budgets.byCategory[c.id] && !(spent.byCat[c.id] || 0));
+    const unset = b.categories.filter((c) => c.type === 'expense' && c.budget !== false && !b.budgets.byCategory[c.id] && (!Object.prototype.hasOwnProperty.call(spent.byCat, c.id) || spent.byCat[c.id] === 0));
 
     const goals = b.goals.map((g) => {
-      const pct = g.target > 0 ? Math.min(100, (g.saved / g.target) * 100) : 0;
+      const saved = Store.goalSaved(g);
+      const account = Store.acc(b, g.accountId);
+      const pct = g.target > 0 ? Math.min(100, (saved / g.target) * 100) : 0;
       let extra = '';
-      if (g.deadline && g.saved < g.target) {
+      if (g.deadline && saved < g.target) {
         const months = Math.max(1, Math.ceil(Store.daysBetween(Store.today(), g.deadline) / 30));
         extra = Store.daysBetween(Store.today(), g.deadline) < 0 ? 'Fecha vencida'
-          : `Para llegar a tiempo: ${money(b, (g.target - g.saved) / months)} al mes`;
+          : `Para llegar a tiempo: ${money(b, (g.target - saved) / months)} al mes`;
       }
-      if (g.saved >= g.target && g.target > 0) extra = 'Meta cumplida';
+      if (saved >= g.target && g.target > 0) extra = 'Meta cumplida';
       return `<article class="goal"><div class="goal-head"><span class="goal-emoji" aria-hidden="true">${esc(g.emoji || '🎯')}</span>
-        <div><strong>${esc(g.name)}</strong><small>${money(b, g.saved)} de ${money(b, g.target)}, ${Math.round(pct)}%</small></div></div>
-        <div class="bar ${g.saved >= g.target ? 'done' : ''}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><i style="width:${pct}%"></i></div>
+        <div><strong>${esc(g.name)}</strong><small>${money(b, saved)} de ${money(b, g.target)}, ${Math.round(pct)}% · ${account ? esc(account.name) : 'Sin cuenta vinculada'}</small></div></div>
+        <div class="bar ${saved >= g.target ? 'done' : ''}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><i style="width:${pct}%"></i></div>
         ${extra ? `<p class="goal-extra">${esc(extra)}</p>` : ''}
+        ${(g.history || []).length ? `<details><summary>Historial</summary>${g.history.map((h) => `<p class="hint">${esc(h.date)}: ${h.amount > 0 ? 'Aporte' : 'Retiro'} ${money(b, Math.abs(h.amount))}</p>`).join('')}</details>` : ''}
         <div class="row-actions"><button class="btn small" data-act="goalAdd" data-id="${g.id}">Aportar</button>
         <button class="btn small ghost" data-act="goalEdit" data-id="${g.id}">Editar</button></div></article>`;
     }).join('');
 
-    return monthNav() + `<section class="card">
+    const recurring = b.recurrences.map((r) => `<div class="set-row"><span class="tx-main">${esc(r.note || (Store.cat(b, r.categoryId) || {}).name || 'Movimiento')}<small>${esc(r.nextDate)} · ${esc(r.frequency === 'weekly' ? 'Semanal' : 'Mensual')} · ${esc(money(b, r.amount, (Store.acc(b, r.accountId) || {}).currency))}</small></span>
+      ${r.nextDate <= Store.today() ? `<button class="btn small" data-act="recurrenceApply" data-id="${esc(r.id)}">Registrar</button>` : ''}
+      <button class="btn small ghost" data-act="recurrenceDelete" data-id="${esc(r.id)}">Eliminar</button></div>`).join('');
+    return monthNav() + `<section class="card"><div class="section-head"><h2>Recordatorios recurrentes</h2><button class="btn small" data-act="recurrenceNew">Nuevo</button></div>
+      <p class="hint">Aparecen al abrir la app. Cada vencimiento se registra solo al pulsar Registrar; repite para vencimientos pendientes. Una PWA sin conexión no garantiza notificaciones con la aplicación cerrada.</p>${recurring || '<p class="hint">No hay recordatorios.</p>'}</section><section class="card">
       <div class="section-head"><h2>Presupuesto del mes</h2><button class="btn small" data-act="budgetTotal">${total ? 'Cambiar' : 'Definir'}</button></div>
       ${total ? `<p class="big">${money(b, spent.total)} <small>de ${money(b, total)}</small></p>${bar(spent.total, total)}
-        <p class="hint">${spent.total > total ? `Te pasaste ${money(b, spent.total - total)}.` :
+        <p class="hint">${!Number.isFinite(spent.total) ? 'No disponible: falta confirmar una tasa histórica.' : spent.total > total ? `Te pasaste ${money(b, spent.total - total)}.` :
           `Te quedan ${money(b, total - spent.total)}${isNow ? `, unos ${money(b, (total - spent.total) / daysLeft)} por día` : ''}.`}</p>`
         : '<p class="hint">Define un tope mensual de gasto para ver cuánto te queda.</p>'}
       ${catRows ? `<div class="plan-list">${catRows}</div>` : ''}
       ${unset.length ? `<button class="btn small ghost" data-act="budgetPick">Presupuesto por categoría</button>` : ''}
       </section>
       <div class="section-head"><h2>Metas de ahorro</h2><button class="btn small" data-act="goalNew">Nueva meta</button></div>
+      <p class="hint">Las metas reservan parte del saldo de una cuenta; no son dinero adicional. Si gastas ese saldo, revisa tus reservas.</p>
       ${goals || '<div class="empty"><p>Crea una meta, por ejemplo un viaje o un fondo de emergencia.</p></div>'}`;
   }
 
@@ -323,10 +411,16 @@
         ${b.tags.length ? `<div class="chips wrap">${b.tags.map((t) => `<button class="chip" data-act="tagDel" data-id="${esc(t)}" aria-label="Eliminar etiqueta ${esc(t)}">#${esc(t)} ✕</button>`).join('')}</div>`
           : '<p class="hint">Las etiquetas se crean al registrar un movimiento.</p>'}</section>
       <section class="card"><div class="section-head"><h2>Copia de seguridad</h2></div>
-        <p class="hint">Tus datos viven solo en este dispositivo. Descarga una copia de vez en cuando y guárdala donde quieras.</p>
+        <p class="hint">Tus datos viven solo en este dispositivo y no están cifrados. Descarga una copia y guárdala en un lugar seguro. Puedes subir el archivo manualmente a Google Drive; no hay sincronización automática ni conexión con Drive.</p>
+        ${!Store.state.lastBackup || Store.daysBetween(Store.state.lastBackup, Store.today()) >= 30 ? '<p class="warn">Recordatorio: descarga una copia de seguridad.</p>' : ''}
         <div class="row-actions"><button class="btn" data-act="export">Descargar copia</button>
         <button class="btn ghost" data-act="importPick">Restaurar copia</button></div>
         <input type="file" id="import-file" accept="application/json,.json" hidden data-change="importFile"></section>
+      <section class="card"><div class="section-head"><h2>Movimientos CSV</h2></div>
+        <p class="hint">El CSV solo incluye movimientos, sin recibos ni configuración. Importa únicamente el formato exportado por Bolsillo en el mismo libro, con sus cuentas y categorías existentes; rechaza duplicados.</p>
+        <div class="row-actions"><button class="btn" data-act="csvExport">Exportar CSV</button><button class="btn ghost" data-act="csvImportPick">Importar CSV</button></div>
+        <input type="file" id="csv-file" accept=".csv,text/csv" hidden data-change="csvFile"></section>
+      <section class="card"><div class="section-head"><h2>Ayuda inicial</h2></div><button class="btn" data-act="guide">Ver guía opcional</button></section>
       <section class="card"><div class="section-head"><h2>Zona delicada</h2></div>
         <button class="btn danger" data-act="wipe">Borrar todos los datos</button></section>
       <p class="foot">Bolsillo 1.0, sin anuncios, sin registro, sin conexión.</p>`;
@@ -335,7 +429,7 @@
   /* ---------- render principal ---------- */
   function render() {
     const b = Store.book();
-    const views = { diario: viewDiario, analisis: viewAnalisis, cuentas: viewCuentas, planes: viewPlanes, ajustes: viewAjustes };
+    const views = { diario: viewDiario, calendario: viewCalendario, analisis: viewAnalisis, cuentas: viewCuentas, planes: viewPlanes, ajustes: viewAjustes };
     const scroll = window.scrollY;
     $('#app').innerHTML = header(b) + `<main class="view">${views[S.tab](b)}</main>` +
       (S.tab !== 'ajustes' && S.tab !== 'planes' ? '<button class="fab" data-act="newTx" aria-label="Registrar movimiento"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>' : '') +
@@ -355,7 +449,7 @@
     T = ex
       ? { ...ex, expr: String(ex.amount), toExpr: ex.toAmount != null ? String(ex.toAmount) : '', tagsText: (ex.tags || []).join(', '), note: ex.note || '', toAccountId: ex.toAccountId || '' }
       : { id: null, type: 'expense', expr: '', toExpr: '', categoryId: firstCat(b, 'expense'), accountId: S.lastAccount && Store.acc(b, S.lastAccount) ? S.lastAccount : b.accounts[0].id,
-        toAccountId: '', memberId: b.members[0].id, date: Store.today(), tagsText: '', note: '' };
+        toAccountId: '', memberId: b.members[0].id, date: S.tab === 'calendario' ? selectedCalendarDay() : Store.today(), tagsText: '', note: '' };
     renderTx();
   }
 
@@ -390,12 +484,18 @@
       </div>
       ${crossCur ? `<div class="field"><label for="t-toamt">Monto recibido en ${esc(to.currency)} (opcional)</label>
         <input id="t-toamt" inputmode="decimal" data-bind="toExpr" value="${esc(T.toExpr)}" placeholder="Se calcula con la tasa de cambio"></div>` : ''}
+      ${T.rateUnverified && !isTr && acc && acc.currency !== b.currency ? `<div class="field"><label for="t-historical-rate">Tasa histórica: 1 ${esc(acc.currency)} en ${esc(b.currency)}</label>
+        <input id="t-historical-rate" inputmode="decimal" data-bind="historicalRate" value="${esc(T.historicalRate || '')}" placeholder="Necesaria para confirmar este movimiento">
+        <p class="hint">La tasa anterior correspondía a otra moneda base y no se puede usar como tasa de ${esc(b.currency)}.</p></div>` : ''}
       <div class="two">
         <div class="field"><label for="t-date">Fecha</label><input id="t-date" type="date" data-bind="date" value="${esc(T.date)}"></div>
         ${isTr ? '' : `<div class="field"><label for="t-tags">Etiquetas</label><input id="t-tags" data-bind="tagsText" value="${esc(T.tagsText)}" list="tag-list" placeholder="viaje, trabajo" autocomplete="off">
           <datalist id="tag-list">${b.tags.map((t) => `<option value="${esc(t)}">`).join('')}</datalist></div>`}
       </div>
       <div class="field"><label for="t-note">Nota</label><input id="t-note" data-bind="note" value="${esc(T.note)}" placeholder="Opcional" autocomplete="off"></div>
+      <div class="field"><label for="t-receipt">Recibo (imagen JPEG, PNG o WebP; máximo 150 KB)</label><input id="t-receipt" type="file" accept="image/jpeg,image/png,image/webp" data-change="receipt">
+        ${T.receipt && /^data:image\/(jpeg|png|webp);base64,[a-z0-9+/=]+$/i.test(T.receipt.data) ? `<a href="${esc(T.receipt.data)}" download="${esc(T.receipt.name || 'recibo')}">Descargar recibo</a> <button class="btn small ghost" data-act="receiptRemove">Quitar</button>` : ''}
+        <p class="hint">Los recibos ocupan espacio local y se incluyen en la copia JSON; no se cifran.</p></div>
       <div class="keypad" role="group" aria-label="Teclado numérico">${keys.map((k) =>
         `<button class="key ${Calc.OPS.includes(k) ? 'op' : ''}" data-act="key" data-k="${k}" aria-label="${k === '⌫' ? 'Borrar' : k}">${k}</button>`).join('')}</div>
       <div class="row-actions">
@@ -414,6 +514,9 @@
       id: T.id || Store.uid(), type: T.type, amount, date: T.date || Store.today(), accountId: T.accountId,
       note: (T.note || '').trim(), createdAt: (prev && prev.createdAt) || Date.now()
     };
+    if (prev && Number.isFinite(prev.previousBaseRate)) rec.previousBaseRate = prev.previousBaseRate;
+    else if (prev && prev.rateUnverified && Number.isFinite(prev.baseRate)) rec.previousBaseRate = prev.baseRate;
+    if (T.receipt) rec.receipt = T.receipt;
     if (T.type === 'transfer') {
       const to = Store.acc(b, T.toAccountId);
       if (!to) return toast('Elige la cuenta de destino.');
@@ -421,11 +524,21 @@
       const from = Store.acc(b, T.accountId);
       rec.toAccountId = to.id;
       const typed = Calc.evaluate(T.toExpr || '');
+      if (from.currency !== to.currency && !(typed > 0) && (!Store.hasRate(b, from.currency) || !Store.hasRate(b, to.currency))) {
+        return toast('Indica el monto recibido o configura las tasas de ambas monedas.');
+      }
       rec.toAmount = from.currency === to.currency ? amount
         : (typed > 0 ? typed : Store.round2(Store.convertTo(b, amount, from.currency, to.currency)));
       rec.memberId = T.memberId;
     } else {
       if (!Store.cat(b, T.categoryId)) return toast('Elige una categoría.');
+      const account = Store.acc(b, T.accountId);
+      if (prev && prev.rateUnverified && prev.accountId === T.accountId && account.currency !== b.currency) {
+        const rate = Number(String(T.historicalRate || '').replace(',', '.'));
+        if (!Number.isFinite(rate) || rate <= 0) return toast('Indica la tasa histórica de este movimiento en la moneda del libro.');
+        rec.baseRate = rate;
+      } else if (prev && prev.accountId === T.accountId && Number.isFinite(prev.baseRate)) rec.baseRate = prev.baseRate;
+      else if (Store.hasRate(b, account.currency)) rec.baseRate = Store.rate(b, account.currency);
       rec.categoryId = T.categoryId;
       rec.memberId = T.memberId;
       rec.tags = [...new Set((T.tagsText || '').split(/[,#]/).map((s) => s.trim().toLowerCase()).filter(Boolean))];
@@ -436,15 +549,16 @@
     S.lastAccount = rec.accountId;
     // Si el movimiento cae en otro mes, se muestra ese mes para que el usuario lo vea.
     S.month = rec.date.slice(0, 7);
+    if (S.tab === 'calendario') S.calendarDay = rec.date;
     closeModal();
-    commit();
-    toast('Guardado');
+    if (commit()) toast('Guardado');
   }
 
   /* ---------- acciones (clics) ---------- */
   const A = {
     tab: (d) => { S.tab = d.k; render(); window.scrollTo(0, 0); },
-    month: (d) => { S.month = Store.shiftMonth(S.month, Number(d.n)); render(); },
+    month: (d) => { S.month = Store.shiftMonth(S.month, Number(d.n)); S.calendarDay = ''; render(); $(`[data-act="month"][data-n="${d.n}"]`).focus(); },
+    calendarDay: (d) => { S.calendarDay = d.date; render(); $(`[data-act="calendarDay"][data-date="${d.date}"]`).focus(); },
     closeModal,
     newTx: () => openTx(null),
     editTx: (d) => openTx(d.id),
@@ -458,6 +572,7 @@
       renderTx();
     },
     txCat: (d) => { T.categoryId = d.id; renderTx(); },
+    receiptRemove: () => { T.receipt = null; renderTx(); },
     key: (d) => {
       if (d.k === '=') return;
       T.expr = Calc.append(T.expr, d.k);
@@ -557,8 +672,35 @@
     goalAdd: (d) => {
       const b = Store.book(), g = b.goals.find((x) => x.id === d.id);
       askForm({ title: `Aportar a ${g.name}`, hint: 'Usa un monto negativo para retirar.',
-        fields: [{ name: 'v', label: 'Monto', type: 'number', required: true }],
-        onSubmit: (v) => { if (!isFinite(v.v) || v.v === 0) return 'Escribe un monto distinto de cero.'; g.saved = Math.max(0, Store.round2(g.saved + v.v)); } });
+        fields: [{ name: 'v', label: 'Monto', type: 'number', required: true }, { name: 'date', label: 'Fecha', type: 'date', value: Store.today(), required: true }],
+        onSubmit: (v) => Store.goalContribution(b, g, v.v, v.date) });
+    },
+    recurrenceNew: () => {
+      const b = Store.book();
+      askForm({ title: 'Recordatorio recurrente', hint: 'Los vencimientos requieren confirmación dentro de la aplicación.',
+        fields: [{ name: 'categoryId', label: 'Categoría', type: 'select', options: b.categories.map((c) => ({ v: c.id, l: `${c.type === 'income' ? 'Ingreso' : 'Gasto'} · ${c.name}` })) },
+          { name: 'accountId', label: 'Cuenta', type: 'select', options: opt(b.accounts, 'id', 'name') },
+          { name: 'amount', label: 'Monto', type: 'number', required: true },
+          { name: 'date', label: 'Primer vencimiento', type: 'date', value: Store.today(), required: true },
+          { name: 'frequency', label: 'Frecuencia', type: 'select', options: [{ v: 'weekly', l: 'Semanal' }, { v: 'monthly', l: 'Mensual' }] },
+          { name: 'note', label: 'Nota' }],
+        onSubmit: (v) => {
+          const c = Store.cat(b, v.categoryId);
+          if (!c || !Store.acc(b, v.accountId) || !Number.isFinite(v.amount) || v.amount <= 0 || !v.date) return 'Completa los datos del recordatorio.';
+          b.recurrences.push({ id: Store.uid(), type: c.type, categoryId: c.id, accountId: v.accountId, amount: Store.round2(v.amount),
+            nextDate: v.date, day: Number(v.date.slice(-2)), frequency: v.frequency, memberId: b.members[0].id, note: v.note });
+        } });
+    },
+    recurrenceApply: (d) => {
+      const b = Store.book(), rule = b.recurrences.find((r) => r.id === d.id);
+      if (!rule) return;
+      const err = Store.applyRecurrence(b, rule);
+      if (err) return toast(err);
+      if (commit()) toast('Movimiento registrado');
+    },
+    recurrenceDelete: (d) => {
+      if (!window.confirm('¿Eliminar este recordatorio? Los movimientos ya registrados se conservan.')) return;
+      const b = Store.book(); b.recurrences = b.recurrences.filter((r) => r.id !== d.id); commit();
     },
 
     /* análisis */
@@ -568,6 +710,8 @@
 
     /* copia de seguridad */
     export: () => {
+      Store.state.lastBackup = Store.today();
+      if (!commit()) return;
       const blob = new Blob([Store.exportJSON()], { type: 'application/json' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
@@ -577,16 +721,57 @@
       toast('Copia descargada');
     },
     importPick: () => $('#import-file').click(),
+    csvExport: () => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob(['\uFEFF' + Store.exportCSV(Store.book())], { type: 'text/csv;charset=utf-8' }));
+      a.download = `bolsillo-movimientos-${Store.today()}.csv`;
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+    },
+    csvImportPick: () => $('#csv-file').click(),
+    guide: () => openModal(`<div class="sheet-form"><h2>Bienvenido a Bolsillo</h2>
+      <p>1. En Cuentas, configura tu saldo inicial.</p><p>2. En Diario, usa + para registrar ingresos, gastos o transferencias.</p>
+      <p>3. En Planes, configura presupuestos, metas y recordatorios.</p><p>4. En Ajustes, descarga regularmente una copia JSON y guárdala en un lugar seguro.</p>
+      <p>Los datos se guardan en este dispositivo. Las notificaciones no están garantizadas con la app cerrada.</p>
+      <button class="btn primary" data-act="closeModal">Cerrar</button></div>`),
     wipe: () => {
       if (!window.confirm('Se borrarán todos los libros y movimientos de este dispositivo. ¿Continuar?')) return;
       if (!window.confirm('Esta acción no se puede deshacer. ¿Seguro?')) return;
-      Store.reset(); S.tab = 'diario'; render(); toast('Datos borrados');
+      Store.reset(); S.tab = 'diario'; if (commit()) toast('Datos borrados');
     }
   };
 
   const C = {
     statsDate: (v, d) => { S.stats[d.which] = v; render(); },
     statsFilter: (v, d) => { S.stats.filters[d.key] = v; S.stats.sel = ''; render(); },
+    search: (v) => { S.search = v.trim(); render(); },
+    receipt: (v, d, el) => {
+      const file = el.files && el.files[0], draft = T;
+      if (!file) return;
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 150 * 1024) return toast('El recibo debe ser JPEG, PNG o WebP y no superar 150 KB.');
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (T !== draft) return;
+        if (typeof reader.result !== 'string' || !/^data:image\/(jpeg|png|webp);base64,/i.test(reader.result)) return toast('No se pudo leer el recibo.');
+        T.receipt = { name: file.name, data: reader.result };
+        renderTx();
+      };
+      reader.onerror = () => toast('No se pudo leer el recibo.');
+      reader.readAsDataURL(file);
+    },
+    csvFile: (v, d, el) => {
+      const file = el.files && el.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (!window.confirm('Se agregarán los movimientos de este archivo al libro activo. ¿Continuar?')) return;
+        const err = Store.importCSV(Store.book(), String(reader.result));
+        if (err) toast(err);
+        else if (commit()) toast('Movimientos importados');
+        el.value = '';
+      };
+      reader.onerror = () => toast('No se pudo leer el CSV.');
+      reader.readAsText(file);
+    },
     importFile: (v, d, el) => {
       const file = el.files && el.files[0];
       if (!file) return;
@@ -614,11 +799,12 @@
       ],
       onSubmit: (v) => {
         if (!v.name) return 'Escribe un nombre.';
-        if (!isFinite(v.initial)) v.initial = 0;
+        if (!Number.isFinite(v.initial)) return 'Escribe un saldo inicial válido.';
+        if (a && v.currency !== a.currency && (b.txs.some((t) => t.accountId === a.id || t.toAccountId === a.id) || b.goals.some((g) => g.accountId === a.id))) return 'No se puede cambiar la moneda de una cuenta con movimientos o metas.';
         if (a) Object.assign(a, { name: v.name, type: v.type, currency: v.currency, initial: Store.round2(v.initial) });
         else b.accounts.push({ id: Store.uid(), name: v.name, type: v.type, currency: v.currency, initial: Store.round2(v.initial) });
       },
-      danger: a && b.accounts.length > 1 ? {
+      danger: a && b.accounts.length > 1 && !b.goals.some((g) => g.accountId === a.id) ? {
         label: 'Eliminar', confirm: `Se eliminará "${a.name}" junto con sus movimientos y transferencias. ¿Continuar?`,
         run: () => { b.accounts = b.accounts.filter((x) => x.id !== a.id); b.txs = b.txs.filter((t) => t.accountId !== a.id && t.toAccountId !== a.id); }
       } : null
@@ -653,28 +839,33 @@
       fields: [code ? { name: 'code', label: 'Moneda', type: 'select', options: options.filter((o) => o.v === code), value: code }
         : { name: 'code', label: 'Moneda', type: 'select', options },
         { name: 'rate', label: `1 unidad = ? ${b.currency}`, type: 'number', value: code ? b.rates[code] : '' }],
-      onSubmit: (v) => { if (!(v.rate > 0)) return 'Escribe una tasa mayor que cero.'; b.rates[v.code] = v.rate; },
-      danger: code ? { label: 'Eliminar', confirm: '¿Eliminar esta tasa?', run: () => { delete b.rates[code]; } } : null
+      onSubmit: (v) => { if (!(Number.isFinite(v.rate) && v.rate > 0)) return 'Escribe una tasa mayor que cero.'; Store.setRate(b, v.code, v.rate); },
+      danger: code ? { label: 'Eliminar', confirm: '¿Eliminar esta tasa?', run: () => { Store.setRate(b, code, null); } } : null
     });
   }
 
   function goalForm(id) {
     const b = Store.book();
     const g = id ? b.goals.find((x) => x.id === id) : null;
+    const accounts = b.accounts.filter((a) => a.currency === b.currency);
+    if (!accounts.length) return toast('Crea una cuenta en la moneda del libro para vincular una meta.');
     askForm({
       title: g ? 'Editar meta' : 'Nueva meta de ahorro',
+      hint: 'La meta reserva dinero de la cuenta sin cambiar su saldo. Los ahorros anteriores no se convierten en movimientos.',
       fields: [
         { name: 'name', label: 'Nombre', value: g ? g.name : '', required: true },
         { name: 'emoji', label: 'Emoji', type: 'emoji', value: g ? g.emoji : '🎯' },
         { name: 'target', label: 'Monto a alcanzar', type: 'number', value: g ? g.target : '' },
-        { name: 'saved', label: 'Ahorrado hasta hoy', type: 'number', value: g ? g.saved : 0 },
+        { name: 'accountId', label: 'Cuenta vinculada', type: 'select', options: opt(accounts, 'id', 'name'), value: g && g.accountId || accounts[0].id },
         { name: 'deadline', label: 'Fecha límite (opcional)', type: 'date', value: g ? g.deadline || '' : '' }
       ],
       onSubmit: (v) => {
         if (!v.name) return 'Escribe un nombre.';
-        if (!(v.target > 0)) return 'El monto a alcanzar debe ser mayor que cero.';
-        const data = { name: v.name, emoji: v.emoji || '🎯', target: Store.round2(v.target), saved: Store.round2(num(v.saved)), deadline: v.deadline || '' };
-        if (g) Object.assign(g, data); else b.goals.push({ id: Store.uid(), ...data });
+        if (!(Number.isFinite(v.target) && v.target > 0)) return 'El monto a alcanzar debe ser mayor que cero.';
+        const saved = g ? Store.goalSaved(g) : 0;
+        if ((!g || g.accountId !== v.accountId) && (!Number.isFinite(Store.balance(b, Store.acc(b, v.accountId))) || Store.allocated(b, v.accountId) + saved > Store.balance(b, Store.acc(b, v.accountId)))) return 'La cuenta no tiene saldo disponible suficiente para vincular esta meta.';
+        const data = { name: v.name, emoji: v.emoji || '🎯', target: Store.round2(v.target), accountId: v.accountId, deadline: v.deadline || '' };
+        if (g) Object.assign(g, data); else b.goals.push({ id: Store.uid(), saved: 0, history: [], ...data });
       },
       danger: g ? { label: 'Eliminar', confirm: `¿Eliminar la meta "${g.name}"?`, run: () => { b.goals = b.goals.filter((x) => x.id !== g.id); } } : null
     });
@@ -713,9 +904,15 @@
   });
 
   /* ---------- arranque ---------- */
-  Store.load();
-  Store.save();
-  render();
+  try {
+    Store.load();
+    if (!Store.save()) throw new Error('No se pueden guardar datos en el navegador. Revisa el espacio o los permisos.');
+    render();
+    if (Store.state.firstRunGuidePending) { A.guide(); initialGuideOpen = true; }
+  } catch (e) {
+    $('#app').textContent = e.message + ' Conserva los datos del navegador y restaura una copia antes de continuar.';
+    return;
+  }
   if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
     navigator.serviceWorker.register('sw.js').catch(() => { /* sin soporte sin conexión: la app sigue funcionando */ });
   }

@@ -1,5 +1,5 @@
 /* Service worker: guarda los archivos de la app para usarla sin conexión. */
-const CACHE = 'bolsillo-v1';
+const CACHE = 'bolsillo-v5';
 const FILES = ['./', 'index.html', 'css/styles.css', 'js/calc.js', 'js/store.js', 'js/charts.js', 'js/app.js',
   'manifest.webmanifest', 'icons/icon.svg'];
 

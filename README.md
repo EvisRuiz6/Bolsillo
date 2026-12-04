@@ -15,6 +15,7 @@ ni compilar nada. Se puede abrir en el navegador del teléfono o del computador 
 | Área | Qué hace |
 |---|---|
 | Registro rápido | Teclado con calculadora integrada (suma, resta, multiplicación, división). Categoría, cuenta, miembro, etiquetas, fecha y nota. |
+| Calendario | Consulta ingresos y gastos por día, cambia de mes y selecciona una fecha para ver sus movimientos. |
 | Libros | Varios libros independientes (vida diaria, trabajo, viajes, fondo de los niños), cada uno con su moneda base. |
 | Cuentas | Efectivo, cuenta bancaria, tarjeta de crédito y cuenta virtual, con saldo inicial y moneda propia. |
 | Transferencias | Mueven dinero entre cuentas, incluso de monedas distintas. |
@@ -23,8 +24,10 @@ ni compilar nada. Se puede abrir en el navegador del teléfono o del computador 
 | Presupuesto | Tope mensual total y por categoría, con lo que queda por día. Las categorías pueden excluirse del presupuesto (por ejemplo, préstamos). |
 | Análisis | Rango de fechas, gráfico circular por categoría, tendencia y filtros por categoría, cuenta, miembro y etiqueta. |
 | Patrimonio | Activos, pasivos, patrimonio neto y su evolución de los últimos 6 meses. |
-| Metas de ahorro | Monto objetivo, aportes y retiros, y cuánto ahorrar al mes para llegar a la fecha límite. |
-| Copia de seguridad | Exporta e importa un archivo JSON. |
+| Metas de ahorro | Reservas vinculadas a cuentas, historial de aportes y retiros, sin sumar dinero al patrimonio. |
+| Recordatorios | Gastos e ingresos semanales o mensuales, confirmados al abrir la app. |
+| Recibos y búsqueda | Adjunta imágenes pequeñas y busca por nota, monto o fecha en el mes seleccionado. |
+| Copia de seguridad | Exporta e importa JSON; exporta e importa movimientos CSV del mismo libro. |
 
 ## Cómo usarla
 
@@ -79,6 +82,36 @@ estado
 El saldo de una cuenta no se guarda: se calcula a partir del saldo inicial y los movimientos,
 así que editar o borrar un movimiento nunca deja saldos descuadrados.
 
+La moneda predeterminada es GTQ (Q). La migración de libros anteriores cambia su moneda base y las
+cuentas que usaban esa moneda a GTQ **sin convertir importes numéricos**. Las demás cuentas conservan
+su moneda. Se guarda una copia previa en la clave local `bolsillo.datos.antes-gtq.v1`, antes de escribir
+la migración; descarga también una copia JSON. Las tasas anteriores se conservan en el libro como
+`previousRates` y no se reutilizan para convertir a GTQ. Si falta una tasa, no se inventa una
+equivalencia. Los movimientos guardan su tasa histórica; la evolución del patrimonio utiliza tasas
+fechadas y el patrimonio actual usa la tasa vigente.
+En libros migrados desde otra moneda base, las tasas antiguas de movimientos en monedas distintas
+no se interpretan como GTQ: se conserva el valor anterior y se solicita confirmar la tasa histórica
+en cada movimiento antes de incluirlo en los informes. La actualización desde la versión 2 conserva
+además una copia previa en `bolsillo.datos.antes-tasas.v2`; por precaución, marca como no verificadas
+las tasas de esos movimientos aunque alguna pudiera haberse introducido después de la migración.
+
+Al iniciar por primera vez aparece una guía breve y opcional; se puede cerrar y volver a abrir desde
+Ajustes. No se vuelve a mostrar automáticamente tras descartarla.
+
+Las metas reservan parte de una cuenta, sin añadir un segundo saldo al patrimonio. No se permite
+crear una reserva sin fondos ni registrar cambios que incrementen un déficit de reservas. Las metas
+antiguas conservan su importe inicial y deben vincularse a una cuenta con fondos suficientes.
+
+Los recordatorios solo aparecen cuando se abre la aplicación. Cada vencimiento pendiente se registra
+manualmente en Planes. Las notificaciones con la aplicación cerrada no están garantizadas en una PWA
+sin conexión. Los recibos JPEG, PNG o WebP están limitados a 150 KB cada uno y ocupan almacenamiento
+local; si se agota, se rechaza el cambio. Los recibos forman parte de la copia JSON, no del CSV.
+
+Las copias JSON contienen datos y recibos sin cifrar: guárdalas en un lugar seguro. Puedes subirlas
+manualmente a Google Drive, pero Bolsillo no ofrece conexión, autorización ni sincronización automática
+con Drive. El CSV sirve para intercambiar movimientos del mismo libro con sus identificadores de cuenta
+y categoría existentes; no es una copia completa y rechaza duplicados.
+
 ## Pruebas
 
 ```bash
@@ -87,8 +120,6 @@ npm test        # requiere Node 18 o superior; no instala dependencias
 
 ## Ideas pendientes
 
-- Movimientos recurrentes y recordatorios.
-- Exportar a CSV / Excel.
 - Préstamos y deudas con seguimiento de pagos.
 - Respaldo cifrado.
 - Más idiomas (hoy solo español).

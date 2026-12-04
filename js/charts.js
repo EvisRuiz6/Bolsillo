@@ -34,6 +34,7 @@
     opts = opts || {};
     const W = 320, H = 130, P = { l: 8, r: 8, t: 14, b: 22 };
     if (!points.length) return '';
+    if (points.some((p) => !Number.isFinite(p.value))) return '<p class="warn">No se puede mostrar la gráfica: falta una tasa de cambio.</p>';
     const vals = points.map((p) => p.value);
     let min = Math.min(...vals), max = Math.max(...vals);
     if (opts.zero) { min = Math.min(min, 0); max = Math.max(max, 0); }
