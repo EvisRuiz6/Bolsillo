@@ -1,0 +1,11 @@
+{
+  "name": "bolsillo",
+  "version": "1.0.0",
+  "description": "Libro de gastos e ingresos sin conexión (PWA en JavaScript plano).",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "start": "python3 -m http.server 8080"
+  }
+}

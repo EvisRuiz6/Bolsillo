@@ -1,0 +1,14 @@
+{
+  "name": "Bolsillo",
+  "short_name": "Bolsillo",
+  "description": "Gastos e ingresos sin conexión, sin registro y sin anuncios.",
+  "lang": "es",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#e9f0ed",
+  "theme_color": "#f4b83d",
+  "icons": [
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
