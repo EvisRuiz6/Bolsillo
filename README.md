@@ -38,13 +38,15 @@ python3 -m http.server 8080
 # abre http://localhost:8080
 ```
 
-**Instalarla en el teléfono:** publica la carpeta en cualquier hosting estático (GitHub Pages, Netlify,
-Cloudflare Pages) y, desde el navegador del teléfono, usa "Agregar a la pantalla de inicio".
+**Instalarla en el teléfono:** el repositorio incluye un flujo que la publica en GitHub Pages en cada push a `main`
+(guía en [docs/SUBIR_A_GITHUB.md](docs/SUBIR_A_GITHUB.md)). Desde el navegador del teléfono usa "Agregar a la pantalla de inicio".
+También sirve cualquier hosting estático (Netlify, Cloudflare Pages).
 
 ## Estructura
 
 ```
 index.html              Página única
+.github/workflows/      Pruebas automáticas y publicación en GitHub Pages
 manifest.webmanifest    Metadatos de la PWA
 sw.js                   Service worker (caché para uso sin conexión)
 css/styles.css          Estilos, con modo claro y oscuro automáticos
