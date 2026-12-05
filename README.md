@@ -117,15 +117,18 @@ pantalla distingue una lista vacía de una sesión ausente, falta de conexión o
 `admin.html` inicia sesión con Supabase, mantiene los tokens solo en memoria y verifica el
 privilegio en el servidor. No abre libros ni datos financieros: el aislamiento real de la
 compartición aún no se ha validado con usuarios autorizados. La administración de libros,
-movimientos, metas e informes no está disponible en este portal. La PWA sigue siendo una
-aplicación independiente cuyos libros locales pertenecen al dispositivo, no a una sesión.
-Mientras no se valide el aislamiento real, GitHub Pages publica únicamente esta vista previa
-con conexión; no publica la PWA financiera. La PWA y el APK locales conservan su modo offline.
+movimientos, metas e informes se realiza en la PWA enlazada desde el portal, no dentro de este.
+GitHub Pages publica la PWA y el portal por decisión del propietario, sin esperar pruebas
+autenticadas. Los libros locales pertenecen al perfil del navegador, no a una sesión: cualquier
+persona que lo use puede verlos. No uses un navegador compartido para datos privados. La PWA y
+el APK conservan su modo offline; los permisos reales y Realtime siguen sin validar.
 
-La migración adicional `supabase/migrations/202612040002_administration.sql` es **solo para
-revisión**. Crea un registro de administrador único por UUID y funciones de consulta protegidas,
-pero no asigna ningún administrador. No la ejecutes ni cambies privilegios sin aprobación
-específica. Antes de asignar el UUID, un administrador del proyecto debe verificar en Supabase Auth
+La migración adicional `supabase/migrations/202612040002_administration.sql` crea un registro de
+administrador único por UUID y funciones de consulta protegidas, pero no asigna ningún administrador.
+En el proyecto configurado se confirmó una única fila con el UUID de la cuenta designada y que la
+tabla y ambas funciones rechazan el acceso anónimo. Esto no valida los permisos autenticados.
+No vuelvas a ejecutar la migración ni cambies privilegios sin aprobación específica. Para otro
+proyecto, antes de asignar el UUID, un administrador debe verificar en Supabase Auth
 que pertenece exactamente a la cuenta designada por el propietario y que su correo está
 confirmado. Tras la aprobación para ambos cambios, puede ejecutar la migración y luego asignar
 ese UUID verificado en SQL Editor:
@@ -138,8 +141,8 @@ where id = 'UUID-VERIFICADO'::uuid and email_confirmed_at is not null;
 
 La asignación no usa el correo proporcionado por el cliente; el servidor compara `auth.uid()`
 con el UUID registrado. El portal ofrece únicamente una lista paginada de cuentas y un enlace
-a GitHub Releases. No modifica usuarios ni versiones: esas operaciones requieren un backend
-seguro o los paneles oficiales de Supabase y GitHub. Las pruebas locales no sustituyen la
+a GitHub Releases y al panel de usuarios de Supabase. No modifica usuarios ni versiones: esas
+operaciones requieren un backend seguro o los paneles oficiales. Las pruebas locales no sustituyen la
 validación con cuentas autorizadas antes de usarlo con datos reales.
 
 ## Estructura

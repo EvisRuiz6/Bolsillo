@@ -471,6 +471,7 @@
       row('catEdit', c.id, `${esc(c.icon)} ${esc(c.name)}`, c.type === 'expense' && c.budget === false ? 'Fuera del presupuesto' : '')).join('');
     return `<section class="card"><div class="section-head"><h2>Compartir libros</h2></div>
       <p class="hint">Requiere una cuenta y un servicio configurado. Los libros compartidos solo se editan con conexión y permiso.</p>
+      <p class="warn">Los permisos y la sincronización compartida aún no se han probado con usuarios reales. Los libros locales pertenecen al perfil del navegador, no a una cuenta; cualquier persona que use ese perfil puede verlos.</p>
       ${shared ? '' : '<p class="warn">La compartición no está disponible en este navegador.</p>'}
       ${shared && shared.userId ? `<p class="hint" data-shared-state="${shared.ready && navigator.onLine ? 'ready' : 'offline'}">${shared.ready && navigator.onLine ? 'Conexión verificada' : 'Sin conexión verificada: solo lectura'}</p>` : ''}
       ${shared ? '<button class="btn" data-act="sharedPanel">Abrir compartición</button>' : ''}</section>
@@ -496,6 +497,9 @@
         <div class="row-actions"><button class="btn" data-act="csvExport">Exportar CSV</button><button class="btn ghost" data-act="csvImportPick">Importar CSV</button></div>
         <input type="file" id="csv-file" accept=".csv,text/csv" hidden data-change="csvFile"></section>
       <section class="card"><div class="section-head"><h2>Ayuda inicial</h2></div><button class="btn" data-act="guide">Ver guía opcional</button></section>
+      <section class="card"><div class="section-head"><h2>Administración web</h2></div>
+        <p class="hint">Las cuentas y versiones se consultan en un portal separado con su propio inicio de sesión.</p>
+        <a href="https://evisruiz6.github.io/Bolsillo/admin.html" target="_blank" rel="noopener noreferrer">Abrir administración</a></section>
       ${window.BolsilloAndroid ? `<section class="card"><div class="section-head"><h2>Actualización Android</h2></div>
         <p class="hint">Consulta GitHub Releases e instala manualmente una versión verificada. Se necesita conexión a internet.</p>
         <button class="btn" data-act="androidUpdate">Buscar actualización</button></section>` : ''}

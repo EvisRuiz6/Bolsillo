@@ -14,8 +14,10 @@
   <header><img src="icons/icon-192.png" alt="" width="56" height="56"><div><strong>Bolsillo</strong><h1>Administración</h1></div></header>
   <main>
     <section class="notice">
-      <h2>Vista previa: acceso limitado</h2>
-      <p>Este portal todavía no administra libros, movimientos, metas ni informes. No muestra datos financieros mientras no se validen los permisos reales. Los libros locales de la aplicación no se comparten automáticamente.</p>
+      <h2>Aplicación financiera</h2>
+      <p>Gestiona libros, movimientos, metas e informes en la aplicación. La sesión de este portal es independiente: los libros locales pertenecen al perfil del navegador, no a una cuenta. No uses un navegador compartido para datos privados.</p>
+      <p>Los permisos y la sincronización de libros compartidos todavía no se han probado con usuarios reales.</p>
+      <a href="index.html">Abrir Bolsillo</a>
     </section>
     <section id="login-section">
       <h2>Iniciar sesión</h2>
@@ -37,6 +39,7 @@
     <section id="admin-section" hidden>
       <h2>Administración global</h2>
       <p>Solo lectura. Para cambiar cuentas usa el panel autorizado de Supabase; esta página no modifica usuarios.</p>
+      <p><a href="https://supabase.com/dashboard/project/bveopckwqaviheazaefw/auth/users" target="_blank" rel="noopener noreferrer">Administrar cuentas en Supabase</a></p>
       <button id="load-users" type="button">Consultar cuentas</button>
       <p id="users-status" role="status" aria-live="polite"></p>
       <div id="users"></div>

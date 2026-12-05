@@ -83,3 +83,46 @@ test('consulta autorizada presenta texto seguro y descarta respuestas tras cerra
     assert.equal(app.d.querySelector('#users').textContent, '');
   } finally { app.close(); }
 });
+
+test('descarta consultas anteriores al volver a comprobar permisos, incluso si fallan', async () => {
+  for (const fail of [false, true]) {
+    const app = setup({ allowed: true });
+    try {
+      await login(app);
+      let finish, reject;
+      app.state.gate = new Promise((resolve, rejectPromise) => { finish = resolve; reject = rejectPromise; });
+      app.d.querySelector('#load-users').click();
+      await waitFor(() => app.d.querySelector('#users-status').textContent.includes('Consultando'));
+      app.d.querySelector('#check-access').click();
+      await waitFor(() => !app.d.querySelector('#check-access').disabled);
+      if (fail) reject(new Error('Respuesta obsoleta'));
+      else finish();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(app.d.querySelector('#admin-section').hidden, false);
+      assert.equal(app.d.querySelector('#users').textContent, '');
+      assert.equal(app.d.querySelector('#error').textContent, '');
+      app.state.gate = null;
+      app.d.querySelector('#load-users').click();
+      await waitFor(() => app.d.querySelector('#users').textContent.includes('evil'));
+    } finally { app.close(); }
+  }
+});
+
+test('revocar permisos oculta la sección y descarta cuentas pendientes', async () => {
+  const app = setup({ allowed: true });
+  try {
+    await login(app);
+    let finish;
+    app.state.gate = new Promise((resolve) => { finish = resolve; });
+    app.d.querySelector('#load-users').click();
+    await waitFor(() => app.d.querySelector('#users-status').textContent.includes('Consultando'));
+    app.state.allowed = false;
+    app.d.querySelector('#check-access').click();
+    await waitFor(() => !app.d.querySelector('#check-access').disabled);
+    finish();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(app.d.querySelector('#admin-section').hidden, true);
+    assert.equal(app.d.querySelector('#users').textContent, '');
+    assert.match(app.d.querySelector('#access-status').textContent, /no tiene acceso administrativo/);
+  } finally { app.close(); }
+});

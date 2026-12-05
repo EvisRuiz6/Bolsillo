@@ -6,7 +6,7 @@
   const { SharedAuth, SupabaseTransport } = window.Bolsillo;
   const auth = new SharedAuth({ url, publicKey, fetch: window.fetch.bind(window) });
   const $ = (id) => document.getElementById(id);
-  let transport = null, generation = 0, offset = 0, permitted = false;
+  let transport = null, generation = 0, accessRevision = 0, usersRevision = 0, offset = 0, permitted = false;
 
   function error(message) {
     $('error').textContent = message;
@@ -19,8 +19,11 @@
     $('next').hidden = true;
   }
   function clearPrivileges() {
+    ++accessRevision;
+    ++usersRevision;
     permitted = false;
     $('admin-section').hidden = true;
+    $('load-users').disabled = false;
     clearUsers();
   }
   function current(id, userId) { return id === generation && auth.userId() === userId; }
@@ -29,34 +32,37 @@
     const id = generation, userId = auth.userId(), button = $('check-access');
     clearPrivileges();
     if (!userId || !transport) return;
+    const revision = accessRevision;
     error('');
     button.disabled = true;
     $('access-status').textContent = 'Comprobando permisos en el servidor…';
     try {
       const allowed = await transport.request('/rest/v1/rpc/bolsillo_is_administrator', 'POST', {});
-      if (!current(id, userId)) return;
+      if (!current(id, userId) || revision !== accessRevision) return;
       if (typeof allowed !== 'boolean') throw new Error('Respuesta de permisos inválida.');
       permitted = allowed;
       $('admin-section').hidden = !allowed;
       $('access-status').textContent = allowed ? 'Acceso administrativo confirmado por el servidor.' :
-        'Esta cuenta no tiene acceso administrativo. La gestión de libros todavía no está disponible en este portal.';
+        'Esta cuenta no tiene acceso administrativo. Los libros se gestionan en la aplicación Bolsillo.';
     } catch (e) {
-      if (!current(id, userId)) return;
+      if (!current(id, userId) || revision !== accessRevision) return;
       $('access-status').textContent = 'No se pudo verificar el acceso administrativo. La configuración requiere revisión.';
       error(e.message || 'No se pudieron comprobar los permisos.');
-    } finally { button.disabled = false; }
+    } finally {
+      if (current(id, userId) && revision === accessRevision) button.disabled = false;
+    }
   }
 
   async function loadUsers(pageOffset) {
     if (!permitted || !auth.userId() || !transport) return;
-    const id = generation, userId = auth.userId();
+    const id = generation, userId = auth.userId(), revision = ++usersRevision;
     clearUsers();
     error('');
     $('load-users').disabled = true;
     $('users-status').textContent = 'Consultando cuentas…';
     try {
       const users = await transport.request('/rest/v1/rpc/bolsillo_administrator_users', 'POST', { p_offset: pageOffset });
-      if (!current(id, userId) || !permitted) return;
+      if (!current(id, userId) || revision !== usersRevision || !permitted) return;
       if (!Array.isArray(users) || users.length > 100 || !users.every((u) => u && typeof u.user_id === 'string' &&
           (u.email === null || typeof u.email === 'string') && typeof u.confirmed === 'boolean' &&
           typeof u.created_at === 'string')) throw new Error('Respuesta de cuentas inválida.');
@@ -73,11 +79,13 @@
       $('previous').hidden = offset === 0;
       $('next').hidden = users.length < 100;
     } catch (e) {
-      if (!current(id, userId)) return;
+      if (!current(id, userId) || revision !== usersRevision || !permitted) return;
       clearPrivileges();
       $('access-status').textContent = 'No se pudieron consultar las cuentas. Comprueba de nuevo los permisos.';
       error(e.message || 'No se pudieron consultar las cuentas.');
-    } finally { $('load-users').disabled = false; }
+    } finally {
+      if (current(id, userId) && revision === usersRevision) $('load-users').disabled = false;
+    }
   }
 
   $('login').addEventListener('submit', async (event) => {
@@ -102,6 +110,7 @@
   $('logout').addEventListener('click', async () => {
     ++generation;
     clearPrivileges();
+    $('check-access').disabled = false;
     transport = null;
     $('session-section').hidden = true;
     $('login-section').hidden = false;

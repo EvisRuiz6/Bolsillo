@@ -1,7 +1,7 @@
 {
   "name": "Bolsillo",
   "short_name": "Bolsillo",
-  "description": "Gastos e ingresos sin conexión, sin registro y sin anuncios.",
+  "description": "Gastos e ingresos sin conexión, con compartición opcional mediante una cuenta.",
   "lang": "es",
   "start_url": "./index.html",
   "scope": "./",
