@@ -1,7 +1,7 @@
 # Bolsillo
 App con el objetivo de manejo de finanza claro: libro de gastos e ingresos que funciona
-**sin conexión**, **sin registro** y **sin anuncios**.
-Tus datos se guardan en tu propio dispositivo.
+**sin conexión** y **sin anuncios**. Los libros locales no requieren registro;
+compartirlos requiere una cuenta y conexión.
 
 Es una aplicación web progresiva (PWA) escrita en JavaScript plano: no necesita instalar dependencias
 ni compilar nada. Se puede abrir en el navegador del teléfono o del computador y agregar a la pantalla de inicio.
@@ -26,7 +26,7 @@ ni compilar nada. Se puede abrir en el navegador del teléfono o del computador 
 | Presupuesto | Tope mensual total y por categoría, con lo que queda por día. Las categorías pueden excluirse del presupuesto (por ejemplo, préstamos). |
 | Análisis | Rango de fechas, gráfico circular por categoría, tendencia y filtros por categoría, cuenta, miembro y etiqueta. |
 | Patrimonio | Activos, pasivos, patrimonio neto y su evolución de los últimos 6 meses. |
-| Metas de ahorro | Reservas vinculadas a cuentas, historial de aportes y retiros, sin sumar dinero al patrimonio. |
+| Metas de ahorro | Aportes como gastos y retiros como ingresos, vinculados a su historial y a las cuentas. El ahorro se cuenta una sola vez en el patrimonio. |
 | Recordatorios | Gastos e ingresos semanales o mensuales, confirmados al abrir la app. |
 | Recibos y búsqueda | Adjunta imágenes pequeñas y busca por nota, monto o fecha en el mes seleccionado. |
 | Copia de seguridad | Exporta e importa JSON; exporta e importa movimientos CSV del mismo libro. |
@@ -47,6 +47,65 @@ python3 -m http.server 8080
 (guía en [docs/SUBIR_A_GITHUB.md](docs/SUBIR_A_GITHUB.md)). Desde el navegador del teléfono usa "Agregar a la pantalla de inicio".
 También sirve cualquier hosting estático (Netlify, Cloudflare Pages).
 
+## Android
+
+El APK funciona sin conexión desde Android 8 (API 26). El almacenamiento de la app es independiente
+del navegador/PWA: para trasladar datos, exporta una copia JSON en la PWA y restáurala en la app.
+Actualizaciones con el mismo paquete y firma conservan los datos; desinstalar puede borrarlos, por
+lo que conviene respaldarlos antes.
+
+En Ajustes, **Buscar actualización** consulta la última publicación de
+`EvisRuiz6/Bolsillo` en GitHub Releases. Requiere internet y un archivo llamado `bolsillo.apk`
+con huella SHA-256 publicada por GitHub y una etiqueta sencilla (letras, números, punto, guion o
+guion bajo). Comprueba huella, paquete, firma y código de versión antes
+de abrir el instalador de Android; este vuelve a comprobar la firma. La instalación requiere
+confirmación manual y, si Android lo solicita, autorización para instalar desde Bolsillo. Si no
+hay una publicación compatible, la app lo informa. No se publica ninguna versión automáticamente.
+
+Para compilar en Windows, instala el JDK 17 y el SDK de Android 35 con build-tools 35.0.0 bajo
+`%LOCALAPPDATA%\BolsilloAndroid` como `java` y `sdk`; después ejecuta
+`powershell -ExecutionPolicy Bypass -File android\compilar.ps1`. El resultado se guarda en
+`%USERPROFILE%\Documents\Bolsillo`; el script no sobrescribe un APK existente. Incrementa
+`versionCode` y `versionName` en `android\AndroidManifest.xml` para cada actualización. Mantén
+el paquete `com.evisruiz6.bolsillo` y la misma clave: Android rechaza actualizaciones con otra firma.
+
+La clave está fuera del repositorio en `%LOCALAPPDATA%\BolsilloSigning`; su contraseña está protegida
+con DPAPI para el usuario actual de Windows, que no permite recuperarla en otra cuenta por sí sola.
+Para un respaldo transportable ejecuta `powershell -ExecutionPolicy Bypass -File
+android\respaldar-clave.ps1` en un terminal local, elige una ruta segura y una contraseña nueva
+cuando el script la solicite. Guarda el archivo cifrado y la contraseña por separado en lugares
+seguros; nunca los subas a GitHub ni los envíes por chat. Para restaurar en otra cuenta usa
+`android\restaurar-clave.ps1` de la misma manera y comprueba la huella del certificado. Perder la
+clave o su contraseña impide crear actualizaciones de esta instalación.
+
+## Libros compartidos: integración en preparación
+
+La interfaz y la sincronización están implementadas, pero **la compartición aún no está lista
+para uso real**. El administrador informó que ejecutó la migración; la API rechaza las consultas
+anónimas a las cuatro tablas y a una función de lectura. Esto no verifica el resto del esquema ni
+sustituye las pruebas autenticadas en Supabase.
+
+El SQL está en `supabase/migrations/202612040001_shared_books.sql`. Antes de usar la función,
+hay que validar con usuarios de prueba autorizados los roles, las invitaciones, la revocación,
+los conflictos y Realtime. No uses datos financieros reales durante esas pruebas. No se necesitan
+contraseñas ni claves `service_role` en el código o en el chat.
+
+En Ajustes, **Compartir libros** comprueba la API antes de ofrecer acceso o registro. Una cuenta
+confirmada puede compartir una **copia separada** del libro local, incluidos sus recibos, e invitar a
+otra cuenta verificada como lector o editor. Solo el propietario puede cambiar o revocar permisos.
+Los cambios se guardan con control de versión; si otro usuario editó el libro o no se puede confirmar
+el resultado, se conserva un borrador local que se puede descargar antes de descartarlo y recargar.
+Los libros compartidos se pueden leer sin conexión, pero la edición requiere conexión, permisos
+vigentes y sincronización. Una copia JSON normal incluye solamente libros locales.
+
+Las copias compartidas y los borradores son datos locales **sin cifrar** y pueden leerse en el mismo
+dispositivo; la lectura offline tras reiniciar no verifica la identidad. Una revocación no puede
+borrar inmediatamente lo descargado en un dispositivo desconectado. Al reconectar se comprueban los
+permisos y se borran las copias revocadas, incluidos sus borradores. Cambiar o cerrar la cuenta
+elimina sus copias locales; antes deben conservarse o descartarse los borradores pendientes.
+Los tokens solo viven en memoria y se requiere iniciar sesión de nuevo al reiniciar para editar.
+Nunca incluyas una clave `service_role` ni contraseñas en la aplicación o el repositorio.
+
 ## Estructura
 
 ```
@@ -62,6 +121,8 @@ js/charts.js            Gráficos SVG (dona y línea)
 js/app.js               Interfaz y acciones
 tests/                  Pruebas automáticas de la lógica
 docs/                   Capturas y notas de diseño
+android/                Contenedor Android y scripts locales de firma y compilación
+supabase/migrations/    Esquema de libros compartidos (pendiente de validación autenticada)
 ```
 
 ## Modelo de datos
@@ -101,9 +162,17 @@ las tasas de esos movimientos aunque alguna pudiera haberse introducido después
 Al iniciar por primera vez aparece una guía breve y opcional; se puede cerrar y volver a abrir desde
 Ajustes. No se vuelve a mostrar automáticamente tras descartarla.
 
-Las metas reservan parte de una cuenta, sin añadir un segundo saldo al patrimonio. No se permite
-crear una reserva sin fondos ni registrar cambios que incrementen un déficit de reservas. Las metas
-antiguas conservan su importe inicial y deben vincularse a una cuenta con fondos suficientes.
+Los aportes a metas se registran como gastos y reducen el saldo disponible de la cuenta; los retiros
+se registran como ingresos. El ahorro de la meta se añade al patrimonio una sola vez. Editar o borrar
+un movimiento de meta actualiza también su historial, y no se permiten cambios que produzcan saldos
+negativos en la meta o consuman fondos reservados de metas antiguas pendientes.
+
+Los historiales anteriores no guardaban la cuenta de cada operación y algunos importes iniciales no
+tenían fecha. Por eso se conservan sin cambios y se solicita confirmar la cuenta de cada operación y
+las fechas faltantes en Planes antes de convertirlos. Hasta entonces siguen reservados en la cuenta
+vinculada anterior. Se conserva una copia local anterior a la migración en
+`bolsillo.datos.antes-metas.v3`; descarga también una copia JSON. Los movimientos vinculados a metas
+aparecen en el CSV para consulta, pero para restaurar sus vínculos se necesita una copia JSON.
 
 Los recordatorios solo aparecen cuando se abre la aplicación. Cada vencimiento pendiente se registra
 manualmente en Planes. Las notificaciones con la aplicación cerrada no están garantizadas en una PWA
@@ -118,7 +187,8 @@ y categoría existentes; no es una copia completa y rechaza duplicados.
 ## Pruebas
 
 ```bash
-npm test        # requiere Node 18 o superior; no instala dependencias
+npm ci          # instala la dependencia de pruebas de PostgreSQL embebido
+npm test        # requiere Node 18 o superior
 ```
 
 ## Ideas pendientes

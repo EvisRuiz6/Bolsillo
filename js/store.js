@@ -3,9 +3,10 @@
   'use strict';
 
   const KEY = 'bolsillo.datos.v1';
-  const VERSION = 3;
+  const VERSION = 4;
   const MIGRATION_BACKUP_KEY = 'bolsillo.datos.antes-gtq.v1';
   const RATE_MIGRATION_BACKUP_KEY = 'bolsillo.datos.antes-tasas.v2';
+  const GOAL_MIGRATION_BACKUP_KEY = 'bolsillo.datos.antes-metas.v3';
 
   const CURRENCIES = {
     USD: 'Dólar estadounidense', EUR: 'Euro', GBP: 'Libra esterlina', JPY: 'Yen japonés',
@@ -40,7 +41,8 @@
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
   };
   const OLD_CSV_COLUMNS = ['id', 'type', 'amount', 'date', 'accountId', 'toAccountId', 'toAmount', 'categoryId', 'memberId', 'note', 'tags', 'baseRate', 'createdAt'];
-  const CSV_COLUMNS = [...OLD_CSV_COLUMNS, 'rateUnverified', 'previousBaseRate'];
+  const V3_CSV_COLUMNS = [...OLD_CSV_COLUMNS, 'rateUnverified', 'previousBaseRate'];
+  const CSV_COLUMNS = [...V3_CSV_COLUMNS, 'goalId', 'goalHistoryId'];
   function csvRows(text) {
     const rows = [], row = [];
     let value = '', quoted = false, closed = false;
@@ -115,7 +117,7 @@
         if (!this.validate(data)) throw new Error('Los datos guardados no son válidos. No se han sobrescrito.');
         if (data.version > VERSION) throw new Error('Los datos pertenecen a una versión más reciente. No se han sobrescrito.');
         if (!data.version || data.version < VERSION) {
-          const backupKey = data.version === 2 ? RATE_MIGRATION_BACKUP_KEY : MIGRATION_BACKUP_KEY;
+          const backupKey = data.version === 3 ? GOAL_MIGRATION_BACKUP_KEY : data.version === 2 ? RATE_MIGRATION_BACKUP_KEY : MIGRATION_BACKUP_KEY;
           if (localStorage.getItem(backupKey) === null) localStorage.setItem(backupKey, raw);
           this.migrate(data);
           localStorage.setItem(KEY, JSON.stringify(data));
@@ -156,6 +158,9 @@
             if (a && a.currency !== 'GTQ' && t.type !== 'transfer') t.rateUnverified = true;
           });
         }
+        if (version < 4) (b.goals || []).forEach((g) => {
+          if (g.saved || (g.history || []).length) g.legacyPending = true;
+        });
       });
       data.version = VERSION;
     },
@@ -195,7 +200,7 @@
       });
       if (!s.books.some((b) => b.id === s.activeBook)) s.activeBook = s.books[0].id;
     },
-    book() { return this.state.books.find((b) => b.id === this.state.activeBook); },
+    book() { return this.sharedBook || this.state.books.find((b) => b.id === this.state.activeBook); },
     exportJSON() { return JSON.stringify(this.state, null, 2); },
     exportCSV(book) {
       const escape = (v) => {
@@ -217,7 +222,8 @@
       try { rows = csvRows(text.replace(/^\uFEFF/, '')); } catch (e) { return e.message; }
       if (!rows.length) return 'El CSV está vacío.';
       const oldFormat = rows[0].join(',') === OLD_CSV_COLUMNS.join(',');
-      const columns = oldFormat ? OLD_CSV_COLUMNS : CSV_COLUMNS;
+      const v3Format = rows[0].join(',') === V3_CSV_COLUMNS.join(',');
+      const columns = oldFormat ? OLD_CSV_COLUMNS : v3Format ? V3_CSV_COLUMNS : CSV_COLUMNS;
       if (rows[0].join(',') !== columns.join(',')) return 'Las columnas del CSV no coinciden con el formato de Bolsillo.';
       const ids = new Set(book.txs.map((t) => t.id)), records = [];
       for (let i = 1; i < rows.length; i++) {
@@ -225,6 +231,7 @@
         if (row.length !== columns.length) return `La fila ${i + 1} tiene columnas incorrectas.`;
         const t = {};
         columns.forEach((key, j) => { t[key] = row[j].replace(/^'(?=['=+\-@\t\r])/, ''); });
+        if (t.goalId || t.goalHistoryId) return 'El CSV contiene movimientos de metas. Para conservar sus vínculos, restaura una copia JSON.';
         const account = this.acc(book, t.accountId), category = this.cat(book, t.categoryId);
         const amount = Number(t.amount), toAmount = t.toAmount ? Number(t.toAmount) : null, rate = t.baseRate ? Number(t.baseRate) : null;
         const previousRate = t.previousBaseRate ? Number(t.previousBaseRate) : null;
@@ -333,17 +340,133 @@
     allocated(book, accountId) {
       return round2(book.goals.filter((g) => g.accountId === accountId).reduce((sum, g) => sum + this.goalSaved(g), 0));
     },
+    legacyAllocated(book, accountId) {
+      return round2(book.goals.filter((g) => g.legacyPending && g.accountId === accountId)
+        .reduce((sum, g) => sum + this.goalSaved(g), 0));
+    },
+    goalCategory(book, type) {
+      let category = book.categories.find((c) => c.goalType === type);
+      if (!category) {
+        category = { id: uid(), type, goalType: type, name: type === 'expense' ? 'Aportes a metas' : 'Retiros de metas', icon: '🎯', budget: true };
+        book.categories.push(category);
+      }
+      return category;
+    },
+    validGoalDate(date) {
+      return typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) && iso(parse(date)) === date;
+    },
+    validGoalTimeline(entries) {
+      const byDay = new Map();
+      for (const entry of entries) {
+        if (!this.validGoalDate(entry.date) || !Number.isFinite(entry.amount)) return false;
+        byDay.set(entry.date, (byDay.get(entry.date) || 0) + entry.amount);
+      }
+      let total = 0;
+      for (const date of [...byDay.keys()].sort()) {
+        total = round2(total + byDay.get(date));
+        if (total < -0.001) return false;
+      }
+      return true;
+    },
+    goalRecord(book, goal, history, account) {
+      const type = history.amount > 0 ? 'expense' : 'income';
+      const category = this.goalCategory(book, type);
+      const tx = { id: uid(), type, amount: Math.abs(history.amount), date: history.date, accountId: account.id,
+        categoryId: category.id, memberId: book.members[0].id, tags: [], note: `Meta: ${goal.name}`,
+        baseRate: 1, goalId: goal.id, goalHistoryId: history.id, createdAt: Date.now() };
+      history.txId = tx.id;
+      history.accountId = account.id;
+      book.txs.push(tx);
+    },
     goalContribution(book, goal, amount, date) {
       const account = this.acc(book, goal.accountId);
+      if (goal.legacyPending) return 'Completa primero los datos pendientes de los aportes antiguos.';
       if (!account || account.currency !== book.currency) return 'Elige una cuenta en la moneda del libro.';
       if (!Number.isFinite(this.balance(book, account))) return 'El saldo es desconocido; revisa las transferencias antiguas de esta cuenta.';
+      if (date && !this.validGoalDate(date)) return 'Indica una fecha válida.';
       if (!Number.isFinite(amount) || !amount) return 'Escribe un monto distinto de cero.';
       amount = round2(amount);
       if (!amount) return 'El monto debe ser al menos un centavo.';
       if (this.goalSaved(goal) + amount < -0.001) return 'El retiro supera lo ahorrado en esta meta.';
-      if (amount > 0 && this.allocated(book, account.id) + amount > this.balance(book, account) + 0.001) return 'El aporte supera el saldo disponible de la cuenta.';
+      if (!this.validGoalTimeline([...(goal.history || []), { amount, date: date || today() }]))
+        return 'El cambio dejaría la meta con saldo negativo en alguna fecha.';
+      if (amount > 0 && this.legacyAllocated(book, account.id) + amount > this.balance(book, account) + 0.001) return 'El aporte supera el saldo disponible de la cuenta. Registra un ingreso o configura el saldo inicial en Cuentas.';
       goal.history = goal.history || [];
-      goal.history.push({ id: uid(), date: date || today(), amount });
+      const entry = { id: uid(), date: date || today(), amount };
+      this.goalRecord(book, goal, entry, account);
+      goal.history.push(entry);
+      return null;
+    },
+    resolveGoalHistory(book, goal, entries) {
+      if (!goal.legacyPending) return 'Esta meta no tiene movimientos pendientes.';
+      const old = goal.history || [];
+      if (old.some((h) => h.txId || (h.id && book.txs.some((t) => t.goalId === goal.id && t.goalHistoryId === h.id))))
+        return 'El historial contiene vínculos existentes y necesita revisión antes de convertirlo.';
+      const hasInitial = goal.saved !== 0;
+      if (entries.length !== old.length + (hasInitial ? 1 : 0)) return 'Faltan datos de movimientos antiguos.';
+      const rows = entries.map((entry, i) => {
+        const amount = i < old.length ? old[i].amount : goal.saved;
+        const account = this.acc(book, entry.accountId);
+        const date = i < old.length && this.validGoalDate(old[i].date) ? old[i].date : entry.date;
+        return { amount, account, date };
+      });
+      if (rows.some((r) => !r.account || r.account.currency !== book.currency || !this.validGoalDate(r.date) || !Number.isFinite(r.amount) || !r.amount))
+        return 'Indica una cuenta y fecha válidas para cada movimiento antiguo.';
+      if (!this.validGoalTimeline(rows)) return 'Las fechas indicadas dejarían la meta con saldo negativo; revísalas.';
+      const changes = new Map();
+      rows.forEach((r) => changes.set(r.account.id, (changes.get(r.account.id) || 0) - r.amount));
+      for (const [id, delta] of changes) {
+        const account = this.acc(book, id), current = this.balance(book, account);
+        const before = this.legacyAllocated(book, id);
+        const after = before - (goal.accountId === id ? this.goalSaved(goal) : 0);
+        if (!Number.isFinite(current) || current + delta + 0.001 < after)
+          return `La conversión dejaría sin fondos la cuenta ${account.name}; revisa las cuentas y fechas indicadas.`;
+      }
+      rows.forEach((r, i) => {
+        const history = i < old.length ? old[i] : { amount: r.amount };
+        if (!history.id) history.id = uid();
+        history.date = r.date;
+        this.goalRecord(book, goal, history, r.account);
+        if (i >= old.length) old.push(history);
+      });
+      goal.history = old;
+      goal.saved = 0;
+      goal.legacyPending = false;
+      return null;
+    },
+    changeGoalMovement(book, txId, amount, date, accountId) {
+      const tx = book.txs.find((t) => t.id === txId);
+      const goal = tx && book.goals.find((g) => g.id === tx.goalId);
+      const history = goal && (goal.history || []).find((h) => h.id === tx.goalHistoryId && h.txId === tx.id);
+      if (!tx || !goal || !history || goal.legacyPending || !['expense', 'income'].includes(tx.type) ||
+          history.amount !== (tx.type === 'expense' ? tx.amount : -tx.amount) || history.accountId !== tx.accountId || history.date !== tx.date)
+        return 'El movimiento de la meta no está vinculado correctamente.';
+      const deleting = amount === null;
+      const account = deleting ? null : this.acc(book, accountId);
+      if (!deleting && (!account || account.currency !== book.currency || !Number.isFinite(amount) || amount <= 0 || !this.validGoalDate(date)))
+        return 'Indica un monto, cuenta y fecha válidos.';
+      const newAmount = deleting ? 0 : round2(amount) * (tx.type === 'expense' ? 1 : -1);
+      if (!deleting && !newAmount) return 'El monto debe ser al menos un centavo.';
+      if (this.goalSaved(goal) - history.amount + newAmount < -0.001) return 'El cambio dejaría la meta con saldo negativo.';
+      const entries = goal.history.filter((h) => h !== history);
+      if (!deleting) entries.push({ amount: newAmount, date });
+      if (!this.validGoalTimeline(entries)) return 'El cambio dejaría la meta con saldo negativo en alguna fecha.';
+      const deltas = new Map([[tx.accountId, history.amount]]);
+      if (!deleting) deltas.set(account.id, (deltas.get(account.id) || 0) - newAmount);
+      for (const [id, delta] of deltas) {
+        const a = this.acc(book, id);
+        if (!a) return 'La cuenta original ya no existe.';
+        const balance = this.balance(book, a), reserved = this.legacyAllocated(book, id);
+        if (!Number.isFinite(balance) || Math.max(0, reserved - balance - delta) > Math.max(0, reserved - balance) + 0.001)
+          return 'El cambio dejaría sin fondos disponibles la cuenta.';
+      }
+      if (deleting) {
+        book.txs = book.txs.filter((t) => t.id !== txId);
+        goal.history = goal.history.filter((h) => h !== history);
+      } else {
+        Object.assign(tx, { amount: round2(amount), date, accountId: account.id });
+        Object.assign(history, { amount: newAmount, date, accountId: account.id });
+      }
       return null;
     },
     applyRecurrence(book, rule, asOf) {
@@ -369,6 +492,11 @@
       for (const a of book.accounts) {
         const v = this.balance(book, a, upTo) * this.rateAt(book, a.currency, upTo);
         if (v >= 0) assets += v; else liabilities += -v;
+      }
+      for (const goal of book.goals) {
+        if (goal.legacyPending) continue;
+        const saved = (goal.history || []).filter((h) => !upTo || h.date <= upTo).reduce((sum, h) => sum + h.amount, Number(goal.saved) || 0);
+        if (saved >= 0) assets += saved; else liabilities -= saved;
       }
       return { assets: round2(assets), liabilities: round2(liabilities), net: round2(assets - liabilities) };
     },

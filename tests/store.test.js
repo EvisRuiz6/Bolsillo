@@ -210,18 +210,83 @@ test('tasas desconocidas no se inventan y los informes conservan tasas', () => {
   assert.ok(Number.isNaN(Store.netWorth(b, '2026-03-01').net));
 });
 
-test('metas reservan sin doble conteo y rechazan retiros o aportes excesivos', () => {
+test('aportes y retiros de metas generan movimientos sin doble descuento', () => {
   const { b, cash } = setup();
   const g = { id: 'g', saved: 0, target: 200, accountId: cash.id, history: [] };
   b.goals.push(g);
   assert.equal(Store.goalContribution(b, g, 70, '2026-01-01'), null);
-  assert.equal(Store.balance(b, cash), 100);
+  assert.equal(Store.balance(b, cash), 30);
   assert.equal(Store.netWorth(b).net, 100);
-  assert.ok(Store.goalContribution(b, g, 31));
+  assert.match(Store.goalContribution(b, g, 31), /saldo disponible.*ingreso.*saldo inicial/);
+  assert.equal(Store.goalSaved(g), 70);
   assert.ok(Store.goalContribution(b, g, -71));
   assert.equal(Store.goalContribution(b, g, -20, '2026-01-02'), null);
   assert.equal(Store.goalSaved(g), 50);
   assert.deepEqual(g.history.map((h) => h.amount), [70, -20]);
+  assert.equal(Store.balance(b, cash), 50);
+  assert.equal(Store.netWorth(b).net, 100);
+  assert.deepEqual(b.txs.map((t) => [t.type, t.amount, t.date, t.accountId]), [
+    ['expense', 70, '2026-01-01', cash.id], ['income', 20, '2026-01-02', cash.id]
+  ]);
+  assert.equal(Store.totals(b, Store.query(b, { from: '2026-01-01', to: '2026-01-31' })).expense, 70);
+  assert.equal(Store.totals(b, Store.query(b, { from: '2026-01-01', to: '2026-01-31' })).income, 20);
+  assert.equal(Store.budgetSpent(b, '2026-01').total, 70);
+  const csv = Store.exportCSV(b);
+  const empty = { ...b, txs: [] };
+  assert.match(Store.importCSV(empty, csv), /copia JSON/);
+  assert.equal(empty.txs.length, 0);
+});
+
+test('editar y borrar un movimiento de meta actualiza saldo e historial juntos', () => {
+  const { b, cash } = setup();
+  const g = { id: 'g', saved: 0, target: 200, accountId: cash.id, history: [] };
+  b.goals.push(g);
+  Store.goalContribution(b, g, 70, '2026-01-01');
+  Store.goalContribution(b, g, -20, '2026-01-02');
+  const [deposit, withdrawal] = b.txs;
+  assert.ok(Store.changeGoalMovement(b, deposit.id, 10, '2026-01-01', cash.id));
+  assert.ok(Store.changeGoalMovement(b, deposit.id, 60, '2026-01-03', cash.id));
+  assert.equal(Store.changeGoalMovement(b, deposit.id, 60, '2026-01-01', cash.id), null);
+  assert.equal(Store.balance(b, cash), 60);
+  assert.equal(Store.goalSaved(g), 40);
+  assert.equal(g.history[0].date, '2026-01-01');
+  assert.equal(Store.changeGoalMovement(b, withdrawal.id, null), null);
+  assert.equal(Store.balance(b, cash), 40);
+  assert.equal(Store.goalSaved(g), 60);
+  assert.equal(Store.changeGoalMovement(b, deposit.id, null), null);
+  assert.equal(Store.balance(b, cash), 100);
+  assert.equal(Store.goalSaved(g), 0);
+  assert.equal(b.txs.length, 0);
+});
+
+test('historial antiguo requiere datos reales y se convierte una sola vez', () => {
+  const { b, cash } = setup();
+  b.goals.push({ id: 'g', saved: 20, target: 100, accountId: cash.id,
+    history: [{ id: 'old1', amount: 40, date: '2026-01-01' }, { id: 'old2', amount: -10, date: '2026-01-02' }] });
+  const original = JSON.stringify({ version: 3, books: [b], activeBook: b.id });
+  const storage = new Map([['bolsillo.datos.v1', original]]);
+  global.localStorage = { getItem: (k) => storage.has(k) ? storage.get(k) : null, setItem: (k, v) => storage.set(k, v) };
+  Store.load();
+  const book = Store.book(), goal = book.goals[0];
+  assert.equal(storage.get('bolsillo.datos.antes-metas.v3'), original);
+  assert.equal(goal.legacyPending, true);
+  assert.equal(book.txs.length, 0);
+  assert.ok(Store.resolveGoalHistory(book, goal, [{}, {}, {}]));
+  assert.equal(book.txs.length, 0);
+  const entries = [{ accountId: cash.id }, { accountId: cash.id }, { accountId: cash.id, date: '2025-12-01' }];
+  assert.equal(Store.resolveGoalHistory(book, goal, entries), null);
+  assert.equal(Store.goalSaved(goal), 50);
+  assert.equal(Store.balance(book, Store.acc(book, cash.id)), 50);
+  assert.equal(Store.netWorth(book).net, 100);
+  assert.equal(book.txs.length, 3);
+  assert.ok(Store.resolveGoalHistory(book, goal, entries));
+  assert.equal(Store.save(), true);
+  const backup = Store.exportJSON();
+  Store.load();
+  assert.equal(Store.book().txs.length, 3);
+  assert.equal(Store.importJSON(backup), null);
+  assert.equal(Store.book().txs.length, 3);
+  assert.equal(Store.goalSaved(Store.book().goals[0]), 50);
 });
 
 test('progreso de meta refleja aportes y retiros sin salir del rango visible', () => {

@@ -2,7 +2,9 @@
 (function () {
   'use strict';
 
-  const { Store, Calc, Charts, Emoji } = window.Bolsillo;
+  const { Store, Calc, Charts, Emoji, SharedWorkspace, commitShared } = window.Bolsillo;
+  const SHARED_URL = 'https://bveopckwqaviheazaefw.supabase.co';
+  const SHARED_KEY = 'sb_publishable_XOiZR4MztIjMvCCU1FxuFg_8VaRDNx5';
 
   /* ---------- utilidades de interfaz ---------- */
   const $ = (s) => document.querySelector(s);
@@ -33,6 +35,7 @@
   };
   let T = null; // borrador del movimiento en edición
   let initialGuideOpen = false;
+  let shared;
 
   /* ---------- modal y avisos ---------- */
   function openModal(html) {
@@ -59,22 +62,46 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { t.hidden = true; }, 2800);
   }
+  function reserveViolation(book, old) {
+    return book.accounts.some((account) => {
+      const beforeAccount = old && Store.acc(old, account.id);
+      const before = beforeAccount ? Math.max(0, Store.legacyAllocated(old, account.id) - Store.balance(old, beforeAccount)) : 0;
+      const after = Math.max(0, Store.legacyAllocated(book, account.id) - Store.balance(book, account));
+      return (!Number.isFinite(after) && Number.isFinite(before) && Store.legacyAllocated(book, account.id) > 0) || after > before + 0.001;
+    });
+  }
+  function validSharedBook(book) {
+    const string = (v) => typeof v === 'string';
+    const object = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+    return !!(book && string(book.name) && string(book.emoji) &&
+      Array.isArray(book.members) && book.members.length && book.members.every((m) => m && string(m.id) && string(m.name)) &&
+      Array.isArray(book.categories) && book.categories.every((c) => c && string(c.id) && string(c.name) && string(c.icon) && ['income', 'expense'].includes(c.type)) &&
+      Array.isArray(book.tags) && book.tags.every(string) && object(book.rates) &&
+      Object.values(book.rates).every((rate) => Number.isFinite(rate) && rate > 0) &&
+      object(book.budgets) && Number.isFinite(book.budgets.total) && object(book.budgets.byCategory) &&
+      Object.values(book.budgets.byCategory).every((value) => Number.isFinite(value)) &&
+      Array.isArray(book.goals) && book.goals.every((g) => g && string(g.id) && string(g.name)) &&
+      Array.isArray(book.recurrences) && book.recurrences.every((r) => r && string(r.id) && string(r.nextDate) &&
+        string(r.accountId) && Number.isFinite(r.amount) && ['weekly', 'monthly'].includes(r.frequency)) &&
+      Array.isArray(book.txs) && book.txs.every((t) => t && (!t.tags || (Array.isArray(t.tags) && t.tags.every(string))) &&
+        (!t.note || string(t.note)) && (!t.receipt || (object(t.receipt) && string(t.receipt.name) && string(t.receipt.data) &&
+          /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(t.receipt.data) && t.receipt.data.length <= 205000))) &&
+      Store.validate({ books: [book] }));
+  }
   function commit() {
+    if (Store.sharedBook) {
+      commitShared({ store: Store, workspace: shared, notify: toast, render,
+        validateChange: (book, old) => !validSharedBook(book) ? 'El libro compartido no es válido.'
+          : reserveViolation(book, old) ? 'La operación dejaría sin respaldo el dinero reservado en metas.' : null });
+      return false;
+    }
     if (Store.lastSaved) {
       const previous = JSON.parse(Store.lastSaved);
-      for (const book of Store.state.books) {
-        const old = previous.books.find((item) => item.id === book.id);
-        for (const account of book.accounts) {
-          const beforeAccount = old && Store.acc(old, account.id);
-          const before = beforeAccount ? Math.max(0, Store.allocated(old, account.id) - Store.balance(old, beforeAccount)) : 0;
-          const after = Math.max(0, Store.allocated(book, account.id) - Store.balance(book, account));
-          if ((!Number.isFinite(after) && Number.isFinite(before) && Store.allocated(book, account.id) > 0) || after > before + 0.001) {
-            Store.state = previous;
-            toast('La operación dejaría sin respaldo el dinero reservado en metas.');
-            render();
-            return false;
-          }
-        }
+      if (Store.state.books.some((book) => reserveViolation(book, previous.books.find((item) => item.id === book.id)))) {
+        Store.state = previous;
+        toast('La operación dejaría sin respaldo el dinero reservado en metas.');
+        render();
+        return false;
       }
     }
     if (!Store.save()) {
@@ -105,7 +132,7 @@
         </details></div>`;
     }
     const attrs = f.type === 'number' ? 'inputmode="decimal" step="any"' : '';
-    const type = f.type === 'number' ? 'text' : f.type === 'date' ? 'date' : 'text';
+    const type = ['date', 'email', 'password'].includes(f.type) ? f.type : 'text';
     return `<div class="field">${label}<input id="f-${f.name}" name="${f.name}" type="${type}" value="${esc(v)}" ${attrs}
       ${f.required ? 'required' : ''} ${f.placeholder ? `placeholder="${esc(f.placeholder)}"` : ''} autocomplete="off"></div>`;
   }
@@ -135,6 +162,7 @@
     });
     form.addEventListener('submit', (e) => {
       e.preventDefault();
+      if (Store.sharedBook && (!shared || !shared.canEdit())) return toast('El libro compartido está en solo lectura.');
       const data = {};
       opts.fields.forEach((f) => {
         const raw = form.elements[f.name].value;
@@ -147,7 +175,12 @@
     });
     if (danger) {
       $('#form-danger').addEventListener('click', () => {
-        if (window.confirm(danger.confirm || '¿Seguro?')) { danger.run(); closeModal(); commit(); }
+        if (Store.sharedBook && (!shared || !shared.canEdit())) return toast('El libro compartido está en solo lectura.');
+        if (window.confirm(danger.confirm || '¿Seguro?')) {
+          const err = danger.run();
+          if (err) { toast(err); return; }
+          closeModal(); commit();
+        }
       });
     }
   }
@@ -161,7 +194,8 @@
     const titles = { diario: 'Diario', calendario: 'Calendario', analisis: 'Análisis', cuentas: 'Cuentas', planes: 'Planes', ajustes: 'Ajustes' };
     return `<header class="top ${S.tab === 'diario' ? 'top-home' : ''}">
       <button class="book-pill" data-act="books" aria-label="Cambiar de libro. Actual: ${esc(b.name)}"><span aria-hidden="true">${esc(b.emoji)}</span>${esc(b.name)}</button>
-      <h1>${titles[S.tab]}</h1>${S.tab === 'diario' ? '<p>Tu dinero, a tu ritmo</p>' : ''}</header>`;
+      <h1>${titles[S.tab]}</h1>${Store.sharedBook ? `<p>Libro compartido · ${shared && shared.canEdit() ? 'Edición' : 'Solo lectura'}</p>`
+        : S.tab === 'diario' ? '<p>Tu dinero, a tu ritmo</p>' : ''}</header>`;
   }
 
   function monthNav() {
@@ -355,7 +389,7 @@
     const missing = [...new Set(b.accounts.map((a) => a.currency))].filter((c) => !Store.hasRate(b, c));
     const rows = b.accounts.map((a) => {
       const bal = Store.balance(b, a);
-      const allocated = Store.allocated(b, a.id);
+      const allocated = Store.legacyAllocated(b, a.id);
       const type = Store.ACCOUNT_TYPES[a.type] || Store.ACCOUNT_TYPES.cash;
       return `<button class="acct" data-act="editAccount" data-id="${a.id}">
         <span class="tx-icon" aria-hidden="true">${type.icon}</span>
@@ -405,7 +439,8 @@
         <div><strong>${esc(g.name)}</strong><small>${money(b, saved)} de ${money(b, g.target)}, ${Math.round(pct)}% · ${account ? esc(account.name) : 'Sin cuenta vinculada'}</small></div></div>
         <div class="bar ${saved >= g.target ? 'done' : ''}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><i style="width:${pct}%"></i></div>
         ${extra ? `<p class="goal-extra">${esc(extra)}</p>` : ''}
-        ${(g.history || []).length ? `<details><summary>Historial</summary>${g.history.map((h) => `<p class="hint">${esc(h.date)}: ${h.amount > 0 ? 'Aporte' : 'Retiro'} ${money(b, Math.abs(h.amount))}</p>`).join('')}</details>` : ''}
+        ${g.legacyPending ? '<p class="warn">Hay movimientos antiguos pendientes de confirmar. Indica su cuenta y las fechas que falten antes de convertirlos.</p><button class="btn small" data-act="goalResolve" data-id="' + esc(g.id) + '">Confirmar historial antiguo</button>' : ''}
+        ${(g.history || []).length ? `<details><summary>Historial</summary>${g.history.map((h) => `<p class="hint">${esc(h.date || 'Sin fecha')}: ${h.amount > 0 ? 'Aporte' : 'Retiro'} ${money(b, Math.abs(h.amount))}${h.txId ? ` <button class="btn small ghost" data-act="editTx" data-id="${esc(h.txId)}">Editar</button>` : ''}</p>`).join('')}</details>` : ''}
         <div class="row-actions"><button class="btn small" data-act="goalAdd" data-id="${g.id}">Aportar</button>
         <button class="btn small ghost" data-act="goalEdit" data-id="${g.id}">Editar</button></div></article>`;
     }).join('');
@@ -424,7 +459,7 @@
       ${unset.length ? `<button class="btn small ghost" data-act="budgetPick">Presupuesto por categoría</button>` : ''}
       </section>
       <div class="section-head"><h2>Metas de ahorro</h2><button class="btn small" data-act="goalNew">Nueva meta</button></div>
-      <p class="hint">Las metas reservan parte del saldo de una cuenta; no son dinero adicional. Si gastas ese saldo, revisa tus reservas.</p>
+      <p class="hint">Los aportes se registran como gastos y los retiros como ingresos. El ahorro de la meta se incluye una sola vez en el patrimonio.</p>
       ${goals || '<div class="empty"><p>Crea una meta, por ejemplo un viaje o un fondo de emergencia.</p></div>'}`;
   }
 
@@ -434,8 +469,13 @@
     const rates = Object.entries(b.rates).map(([c, r]) => row('rateEdit', c, `1 ${esc(c)} = ${r} ${esc(b.currency)}`, 'Editar')).join('');
     const cat = (type) => b.categories.filter((c) => c.type === type).map((c) =>
       row('catEdit', c.id, `${esc(c.icon)} ${esc(c.name)}`, c.type === 'expense' && c.budget === false ? 'Fuera del presupuesto' : '')).join('');
-    return `<section class="card"><div class="section-head"><h2>Libros</h2><button class="btn small" data-act="bookNew">Nuevo</button></div>
-      ${Store.state.books.map((x) => row('bookEdit', x.id, `${esc(x.emoji)} ${esc(x.name)}`, x.id === b.id ? 'Activo, ' + x.currency : x.currency)).join('')}</section>
+    return `<section class="card"><div class="section-head"><h2>Compartir libros</h2></div>
+      <p class="hint">Requiere una cuenta y un servicio configurado. Los libros compartidos solo se editan con conexión y permiso.</p>
+      ${shared ? '' : '<p class="warn">La compartición no está disponible en este navegador.</p>'}
+      ${shared && shared.userId ? `<p class="hint" data-shared-state="${shared.ready && navigator.onLine ? 'ready' : 'offline'}">${shared.ready && navigator.onLine ? 'Conexión verificada' : 'Sin conexión verificada: solo lectura'}</p>` : ''}
+      ${shared ? '<button class="btn" data-act="sharedPanel">Abrir compartición</button>' : ''}</section>
+      <section class="card"><div class="section-head"><h2>Libros</h2><button class="btn small" data-act="bookNew">Nuevo</button></div>
+      ${Store.state.books.map((x) => row('bookEdit', x.id, `${esc(x.emoji)} ${esc(x.name)}`, !Store.sharedBook && x.id === b.id ? 'Activo, ' + x.currency : x.currency)).join('')}</section>
       <section class="card"><div class="section-head"><h2>Miembros</h2><button class="btn small" data-act="memberNew">Nuevo</button></div>
       ${b.members.map((m) => row('memberEdit', m.id, '🙂 ' + esc(m.name), '')).join('')}</section>
       <section class="card"><div class="section-head"><h2>Monedas</h2><button class="btn small" data-act="rateNew">Nueva tasa</button></div>
@@ -446,19 +486,22 @@
         ${b.tags.length ? `<div class="chips wrap">${b.tags.map((t) => `<button class="chip" data-act="tagDel" data-id="${esc(t)}" aria-label="Eliminar etiqueta ${esc(t)}">#${esc(t)} ✕</button>`).join('')}</div>`
           : '<p class="hint">Las etiquetas se crean al registrar un movimiento.</p>'}</section>
       <section class="card"><div class="section-head"><h2>Copia de seguridad</h2></div>
-        <p class="hint">Tus datos viven solo en este dispositivo y no están cifrados. Descarga una copia y guárdala en un lugar seguro. Puedes subir el archivo manualmente a Google Drive; no hay sincronización automática ni conexión con Drive.</p>
+        <p class="hint">La copia JSON contiene solo los libros locales de este dispositivo, no los compartidos. No está cifrada. Puedes subirla manualmente a Google Drive; no hay sincronización automática ni conexión con Drive.</p>
         ${!Store.state.lastBackup || Store.daysBetween(Store.state.lastBackup, Store.today()) >= 30 ? '<p class="warn">Recordatorio: descarga una copia de seguridad.</p>' : ''}
         <div class="row-actions"><button class="btn" data-act="export">Descargar copia</button>
         <button class="btn ghost" data-act="importPick">Restaurar copia</button></div>
         <input type="file" id="import-file" accept="application/json,.json" hidden data-change="importFile"></section>
       <section class="card"><div class="section-head"><h2>Movimientos CSV</h2></div>
-        <p class="hint">El CSV solo incluye movimientos, sin recibos ni configuración. Importa únicamente el formato exportado por Bolsillo en el mismo libro, con sus cuentas y categorías existentes; rechaza duplicados.</p>
+        <p class="hint">El CSV incluye movimientos, sin recibos ni configuración. Los movimientos de metas se exportan para consulta, pero no se pueden importar por CSV: usa una copia JSON para conservar sus vínculos. Importa el CSV en el mismo libro; se rechazan duplicados.</p>
         <div class="row-actions"><button class="btn" data-act="csvExport">Exportar CSV</button><button class="btn ghost" data-act="csvImportPick">Importar CSV</button></div>
         <input type="file" id="csv-file" accept=".csv,text/csv" hidden data-change="csvFile"></section>
       <section class="card"><div class="section-head"><h2>Ayuda inicial</h2></div><button class="btn" data-act="guide">Ver guía opcional</button></section>
+      ${window.BolsilloAndroid ? `<section class="card"><div class="section-head"><h2>Actualización Android</h2></div>
+        <p class="hint">Consulta GitHub Releases e instala manualmente una versión verificada. Se necesita conexión a internet.</p>
+        <button class="btn" data-act="androidUpdate">Buscar actualización</button></section>` : ''}
       <section class="card"><div class="section-head"><h2>Zona delicada</h2></div>
         <button class="btn danger" data-act="wipe">Borrar todos los datos</button></section>
-      <p class="foot">Bolsillo 1.0, sin anuncios, sin registro, sin conexión.</p>`;
+      <p class="foot">Bolsillo, sin anuncios. Los libros locales funcionan sin conexión.</p>`;
   }
 
   /* ---------- render principal ---------- */
@@ -481,6 +524,7 @@
     const b = Store.book();
     if (!b.accounts.length) { toast('Crea una cuenta antes de registrar movimientos.'); return; }
     const ex = id ? b.txs.find((t) => t.id === id) : null;
+    if (ex && ex.goalId) return goalMovementForm(b, ex);
     T = ex
       ? { ...ex, expr: String(ex.amount), toExpr: ex.toAmount != null ? String(ex.toAmount) : '', tagsText: (ex.tags || []).join(', '), note: ex.note || '', toAccountId: ex.toAccountId || '' }
       : { id: null, type: 'expense', expr: '', toExpr: '', categoryId: firstCat(b, 'expense'), accountId: S.lastAccount && Store.acc(b, S.lastAccount) ? S.lastAccount : b.accounts[0].id,
@@ -540,6 +584,7 @@
   }
 
   function saveTx() {
+    if (Store.sharedBook && (!shared || !shared.canEdit())) return toast('El libro compartido está en solo lectura.');
     const b = Store.book();
     const amount = Calc.evaluate(T.expr);
     if (!(amount > 0)) return toast('Escribe un monto mayor que cero.');
@@ -589,6 +634,75 @@
     if (commit()) toast('Guardado');
   }
 
+  function sharedForm(title, fields, submit) {
+    openModal(`<form class="sheet-form"><h2>${esc(title)}</h2>${fields.map(fieldHTML).join('')}
+      <div class="row-actions"><button type="button" class="btn ghost" data-act="closeModal">Cancelar</button>
+      <button type="submit" class="btn primary">Continuar</button></div></form>`);
+    const form = $('#modal form');
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const values = {};
+      fields.forEach((f) => { values[f.name] = form.elements[f.name].value; });
+      const button = form.querySelector('[type=submit]');
+      button.disabled = true;
+      try {
+        await submit(values);
+        if (form.isConnected) closeModal();
+      } catch (error) {
+        if (form.isConnected) toast(error.message || 'No se pudo completar la operación.');
+      } finally {
+        fields.filter((f) => f.type === 'password').forEach((f) => { form.elements[f.name].value = ''; });
+        button.disabled = false;
+      }
+    });
+  }
+
+  async function showSharing() {
+    openModal('<div class="sheet-form" id="shared-loading"><h2>Libros compartidos</h2><p>Comprobando disponibilidad…</p></div>');
+    let setupError = '', books = [], invitations = [];
+    try {
+      if (navigator.onLine && !shared.auth.userId()) await shared.probe();
+      if (shared.userId) books = await shared.listBooks();
+      if (shared.ready) invitations = await shared.transport.listInvitations();
+    } catch (e) { setupError = e.message; }
+    if (!$('#shared-loading')) return;
+    const active = shared.book && shared.book.snapshot();
+    const canManage = active && shared.canEdit() && active.role === 'owner';
+    const login = !shared.auth.userId() && !setupError && navigator.onLine;
+    openModal(`<div class="sheet-form"><h2>Libros compartidos</h2>
+      <p class="hint">Las copias de este dispositivo no están cifradas. Sin conexión son de solo lectura; una revocación se comprueba al reconectar.</p>
+      ${setupError ? `<p class="warn">${esc(setupError)}</p>` : ''}
+      ${shared.lastError ? `<p class="warn">${esc(shared.lastError)}</p>` : ''}
+      ${shared.userId ? `<p class="hint">Cuenta ${esc(shared.userId.slice(0, 8))} · ${shared.ready ? 'Conectada' : 'Solo lectura / verificando conexión'}</p>` : ''}
+      ${login ? '<div class="row-actions"><button class="btn" data-act="sharedLogin">Iniciar sesión</button><button class="btn ghost" data-act="sharedSignup">Crear cuenta</button></div>' : ''}
+      ${shared.userId ? `<h3>Libros</h3>${books.map((book) => `<button class="set-row" data-act="sharedOpen" data-id="${esc(book.id)}"><span>${esc(book.emoji || '📒')} ${esc(book.name || 'Libro compartido')}</span><small>Abrir</small></button>`).join('') || '<p class="hint">No hay libros accesibles o copias locales.</p>'}
+        ${shared.ready && !Store.sharedBook ? '<button class="btn" data-act="sharedCreate">Compartir copia del libro local</button>' : ''}
+        ${invitations.map((i) => `<button class="set-row" data-act="sharedAccept" data-id="${esc(i.id)}"><span>${esc(i.book_name || 'Libro compartido')} · ${esc(i.owner_email)}</span><small>${i.role === 'editor' ? 'Edición' : 'Lectura'} · Aceptar</small></button>`).join('')}
+        ${active ? `<p class="hint">Libro abierto: ${esc(active.role)}${shared.book.pendingDraft() ? ' · borrador pendiente' : ''}</p>
+          ${shared.book.pendingDraft() ? '<button class="btn" data-act="sharedDraft">Descargar borrador</button>' : ''}
+          ${shared.ready ? '<button class="btn ghost" data-act="sharedReload">Recargar libro</button>' : ''}
+          ${canManage ? '<button class="btn" data-act="sharedMembers">Administrar permisos</button>' : ''}` : ''}
+        <button class="btn ghost" data-act="sharedLogout">Cerrar sesión y borrar copias compartidas</button>` : ''}
+      <div class="row-actions"><button class="btn ghost" data-act="closeModal">Cerrar</button><button class="btn ghost" data-act="sharedPanel">Actualizar</button></div></div>`);
+  }
+
+  async function showSharedMembers() {
+    shared.requireOwner();
+    const bookId = shared.book.bookId;
+    openModal('<div class="sheet-form" id="shared-members-loading"><h2>Permisos</h2><p>Cargando…</p></div>');
+    const members = await shared.transport.memberDirectory(bookId);
+    if (!$('#shared-members-loading') || !shared.book || shared.book.bookId !== bookId) return;
+    shared.requireOwner();
+    const actions = (m, pending) => m.role === 'owner' ? '<small>Propietario</small>' :
+      `<small>${pending ? 'Invitación pendiente · ' : ''}${esc(m.role)}</small>
+       ${pending ? '' : `<button class="btn small" data-act="sharedRole" data-id="${esc(m.user_id)}" data-role="${m.role === 'editor' ? 'reader' : 'editor'}">Cambiar a ${m.role === 'editor' ? 'lectura' : 'edición'}</button>`}
+       <button class="btn small danger" data-act="sharedRevoke" data-id="${esc(m.user_id)}">Revocar</button>`;
+    openModal(`<div class="sheet-form"><h2>Permisos</h2>
+      <p class="hint">Cada usuario debe tener una cuenta con correo verificado.</p>
+      ${members.map((m) => `<div class="set-row"><span>${esc(m.email)}</span>${actions(m, m.pending)}</div>`).join('')}
+      <div class="row-actions"><button class="btn ghost" data-act="sharedPanel">Volver</button><button class="btn" data-act="sharedInvite">Invitar</button></div></div>`);
+  }
+
   /* ---------- acciones (clics) ---------- */
   const A = {
     tab: (d) => { S.tab = d.k; render(); window.scrollTo(0, 0); },
@@ -627,14 +741,120 @@
       closeModal(); commit();
     },
 
+    sharedPanel: showSharing,
+    sharedLogin: () => sharedForm('Iniciar sesión para compartir', [
+      { name: 'email', label: 'Correo', type: 'email', required: true },
+      { name: 'password', label: 'Contraseña', type: 'password', required: true }
+    ], async (v) => {
+      if (shared.book && shared.book.pending) throw new Error('Espera a que termine el guardado.');
+      Store.sharedBook = null;
+      await shared.signIn(v.email, v.password);
+      render();
+      toast('Sesión iniciada. Se están verificando los permisos.');
+    }),
+    sharedSignup: () => sharedForm('Crear cuenta para compartir', [
+      { name: 'email', label: 'Correo', type: 'email', required: true },
+      { name: 'password', label: 'Contraseña', type: 'password', required: true }
+    ], async (v) => {
+      await shared.probe();
+      await shared.auth.signUp(v.email, v.password);
+      toast('Si se requiere confirmación, revisa tu correo y después inicia sesión.');
+    }),
+    sharedOpen: async (d) => {
+      const snapshot = await shared.open(d.id);
+      Store.sharedBook = JSON.parse(JSON.stringify(snapshot.document));
+      closeModal();
+      S.tab = 'diario';
+      render();
+      if (shared.book.pendingDraft()) toast('Hay un borrador pendiente en Compartir libros.');
+    },
+    sharedCreate: async () => {
+      if (Store.sharedBook) return toast('Selecciona el libro local que deseas compartir.');
+      if (!window.confirm('Se enviará una copia completa de este libro, incluidos los recibos, al proyecto Supabase. El libro local permanecerá separado. ¿Continuar?')) return;
+      const document = JSON.parse(JSON.stringify(Store.book()));
+      if (new TextEncoder().encode(JSON.stringify(document)).length > 1900000) return toast('El libro es demasiado grande para compartir; revisa sus recibos.');
+      const id = await shared.create(document);
+      if (typeof id !== 'string') throw new Error('No se pudo confirmar la creación del libro.');
+      toast('Copia compartida creada. Actualiza la lista.');
+      await showSharing();
+    },
+    sharedAccept: async (d) => {
+      if (!shared.ready || !navigator.onLine) throw new Error('Se necesita conexión para aceptar la invitación.');
+      await shared.transport.accept(d.id);
+      toast('Invitación aceptada.');
+      await showSharing();
+    },
+    sharedInvite: () => {
+      shared.requireOwner();
+      const bookId = shared.book.bookId;
+      sharedForm('Invitar a un usuario', [
+        { name: 'email', label: 'Correo verificado', type: 'email', required: true },
+        { name: 'role', label: 'Permiso', type: 'select', options: [{ v: 'reader', l: 'Solo lectura' }, { v: 'editor', l: 'Edición' }] }
+      ], async (v) => {
+        shared.requireOwner();
+        if (shared.book.bookId !== bookId) throw new Error('El libro activo cambió.');
+        await shared.transport.invite(bookId, v.email, v.role);
+        toast('Invitación enviada a la cuenta indicada.');
+      });
+    },
+    sharedMembers: showSharedMembers,
+    sharedRole: async (d) => {
+      shared.requireOwner();
+      if (!window.confirm('¿Cambiar el permiso de esta cuenta?')) return;
+      await shared.transport.setRole(shared.book.bookId, d.id, d.role);
+      toast('Permiso actualizado.');
+      await showSharedMembers();
+    },
+    sharedRevoke: async (d) => {
+      shared.requireOwner();
+      if (!window.confirm('¿Revocar el acceso o la invitación? Las copias desconectadas no pueden borrarse inmediatamente.')) return;
+      await shared.transport.revoke(shared.book.bookId, d.id);
+      toast('Acceso revocado.');
+      await showSharedMembers();
+    },
+    sharedReload: async () => {
+      if (!shared.book || !shared.ready) throw new Error('Se necesita conexión para recargar.');
+      const draft = shared.book.pendingDraft();
+      if (draft && !window.confirm('Hay un borrador pendiente. Descárgalo antes si quieres conservarlo. ¿Descartarlo y recargar?')) return;
+      const book = shared.book;
+      const snapshot = await book.reload(!!draft);
+      if (shared.book !== book) return;
+      Store.sharedBook = JSON.parse(JSON.stringify(snapshot.document));
+      closeModal(); render(); toast('Libro actualizado.');
+    },
+    sharedDraft: () => {
+      const draft = shared.book && shared.book.pendingDraft();
+      if (!draft) return toast('No hay borrador pendiente.');
+      const text = JSON.stringify(draft, null, 2), name = `bolsillo-borrador-${Store.today()}.json`;
+      if (window.BolsilloAndroid) return window.BolsilloAndroid.saveFile(name, text, 'draft');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+      a.download = name;
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+      toast('Borrador descargado; no es una copia completa.');
+    },
+    sharedLogout: async () => {
+      if (!window.confirm('Se borrarán las copias compartidas de este dispositivo. Los libros locales no se modifican. ¿Continuar?')) return;
+      await shared.signOut();
+      Store.sharedBook = null;
+      closeModal(); render(); toast('Sesión cerrada.');
+    },
+
     /* libros */
     books: () => {
       const b = Store.book();
       openModal(`<div class="sheet-form"><h2>Mis libros</h2>
-        ${Store.state.books.map((x) => `<button class="set-row" data-act="bookSwitch" data-id="${x.id}"><span>${esc(x.emoji)} ${esc(x.name)}</span><small>${x.id === b.id ? 'Activo' : esc(x.currency)}</small></button>`).join('')}
+        ${Store.state.books.map((x) => `<button class="set-row" data-act="bookSwitch" data-id="${x.id}"><span>${esc(x.emoji)} ${esc(x.name)}</span><small>${!Store.sharedBook && x.id === b.id ? 'Activo' : esc(x.currency)}</small></button>`).join('')}
+        ${shared ? `<button class="set-row" data-act="sharedPanel"><span>Libros compartidos</span><small>${Store.sharedBook ? 'Activo' : 'Abrir'}</small></button>` : ''}
         <div class="row-actions"><button class="btn ghost" data-act="closeModal">Cerrar</button><button class="btn primary" data-act="bookNew">Nuevo libro</button></div></div>`);
     },
-    bookSwitch: (d) => { Store.state.activeBook = d.id; closeModal(); commit(); },
+    bookSwitch: (d) => {
+      if (shared && shared.book && shared.book.pending) return toast('Espera a que termine el guardado.');
+      if (!Store.state.books.some((book) => book.id === d.id)) return;
+      if (shared) shared.closeBook();
+      Store.sharedBook = null;
+      Store.state.activeBook = d.id; closeModal(); commit();
+    },
     bookNew: () => askForm({
       title: 'Nuevo libro', hint: 'Un libro separa tus finanzas por tema: vida diaria, trabajo, viajes, fondo de los niños.',
       fields: [{ name: 'name', label: 'Nombre', required: true }, { name: 'emoji', label: 'Emoji', type: 'emoji', value: '📒' },
@@ -709,9 +929,17 @@
     /* metas */
     goalNew: () => goalForm(null),
     goalEdit: (d) => goalForm(d.id),
+    goalResolve: (d) => resolveGoalForm(d.id),
     goalAdd: (d) => {
       const b = Store.book(), g = b.goals.find((x) => x.id === d.id);
-      askForm({ title: `Aportar a ${g.name}`, hint: 'Usa un monto negativo para retirar.',
+      if (!g) return;
+      const account = Store.acc(b, g.accountId);
+      const balance = account ? Store.balance(b, account) : NaN;
+      const reserved = account ? Store.legacyAllocated(b, account.id) : NaN;
+      const summary = account
+        ? `Cuenta: ${account.name}. Saldo: ${money(b, balance, account.currency)}. Reservado en metas: ${money(b, reserved, account.currency)}. Disponible: ${money(b, balance - reserved, account.currency)}.`
+        : 'La cuenta vinculada ya no existe.';
+      askForm({ title: `Aportar a ${g.name}`, hint: `${summary} Un aporte es un gasto; un monto negativo es un retiro registrado como ingreso. Para aumentar el saldo, registra un ingreso o configura el saldo inicial en Cuentas.`,
         fields: [{ name: 'v', label: 'Monto', type: 'number', required: true }, { name: 'date', label: 'Fecha', type: 'date', value: Store.today(), required: true }],
         onSubmit: (v) => Store.goalContribution(b, g, v.v, v.date) });
     },
@@ -750,6 +978,10 @@
 
     /* copia de seguridad */
     export: () => {
+      if (window.BolsilloAndroid) {
+        window.BolsilloAndroid.saveFile(`bolsillo-copia-${Store.today()}.json`, Store.exportJSON(), 'json');
+        return;
+      }
       Store.state.lastBackup = Store.today();
       if (!commit()) return;
       const blob = new Blob([Store.exportJSON()], { type: 'application/json' });
@@ -762,12 +994,17 @@
     },
     importPick: () => $('#import-file').click(),
     csvExport: () => {
+      if (window.BolsilloAndroid) {
+        window.BolsilloAndroid.saveFile(`bolsillo-movimientos-${Store.today()}.csv`, '\uFEFF' + Store.exportCSV(Store.book()), 'csv');
+        return;
+      }
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob(['\uFEFF' + Store.exportCSV(Store.book())], { type: 'text/csv;charset=utf-8' }));
       a.download = `bolsillo-movimientos-${Store.today()}.csv`;
       document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1500);
     },
     csvImportPick: () => $('#csv-file').click(),
+    androidUpdate: () => window.BolsilloAndroid.checkForUpdates(),
     guide: () => openModal(`<div class="sheet-form"><h2>Bienvenido a Bolsillo</h2>
       <p>1. En Cuentas, configura tu saldo inicial.</p><p>2. En Diario, usa + para registrar ingresos, gastos o transferencias.</p>
       <p>3. En Planes, configura presupuestos, metas y recordatorios.</p><p>4. En Ajustes, descarga regularmente una copia JSON y guárdala en un lugar seguro.</p>
@@ -801,8 +1038,10 @@
     csvFile: (v, d, el) => {
       const file = el.files && el.files[0];
       if (!file) return;
+      const target = Store.book();
       const reader = new FileReader();
       reader.onload = () => {
+        if (Store.book() !== target || (Store.sharedBook && !shared.canEdit())) return toast('El libro cambió o está en solo lectura; no se importó el CSV.');
         if (!window.confirm('Se agregarán los movimientos de este archivo al libro activo. ¿Continuar?')) return;
         const err = Store.importCSV(Store.book(), String(reader.result));
         if (err) toast(err);
@@ -813,10 +1052,12 @@
       reader.readAsText(file);
     },
     importFile: (v, d, el) => {
+      if (Store.sharedBook) return toast('Cambia a un libro local para restaurar una copia.');
       const file = el.files && el.files[0];
       if (!file) return;
       const reader = new FileReader();
       reader.onload = () => {
+        if (Store.sharedBook) return toast('Cambia a un libro local para restaurar una copia.');
         if (!window.confirm('Restaurar reemplazará los datos actuales de este dispositivo. ¿Continuar?')) return;
         const err = Store.importJSON(String(reader.result));
         if (err) toast(err); else { S.tab = 'diario'; render(); toast('Copia restaurada'); }
@@ -844,7 +1085,7 @@
         if (a) Object.assign(a, { name: v.name, type: v.type, currency: v.currency, initial: Store.round2(v.initial) });
         else b.accounts.push({ id: Store.uid(), name: v.name, type: v.type, currency: v.currency, initial: Store.round2(v.initial) });
       },
-      danger: a && b.accounts.length > 1 && !b.goals.some((g) => g.accountId === a.id) ? {
+      danger: a && b.accounts.length > 1 && !b.goals.some((g) => g.accountId === a.id) && !b.txs.some((t) => t.goalId && t.accountId === a.id) ? {
         label: 'Eliminar', confirm: `Se eliminará "${a.name}" junto con sus movimientos y transferencias. ¿Continuar?`,
         run: () => { b.accounts = b.accounts.filter((x) => x.id !== a.id); b.txs = b.txs.filter((t) => t.accountId !== a.id && t.toAccountId !== a.id); }
       } : null
@@ -866,7 +1107,7 @@
         const data = { name: v.name, icon: v.icon || '🏷️', budget: v.budget !== 'no' };
         if (c) Object.assign(c, data); else b.categories.push({ id: Store.uid(), type: kind, ...data });
       },
-      danger: c ? { label: 'Eliminar', confirm: 'Los movimientos de esta categoría quedarán sin categoría. ¿Continuar?',
+      danger: c && !b.txs.some((t) => t.goalId && t.categoryId === c.id) ? { label: 'Eliminar', confirm: 'Los movimientos de esta categoría quedarán sin categoría. ¿Continuar?',
         run: () => { b.categories = b.categories.filter((x) => x.id !== c.id); b.txs.forEach((t) => { if (t.categoryId === c.id) t.categoryId = ''; }); delete b.budgets.byCategory[c.id]; } } : null
     });
   }
@@ -891,7 +1132,7 @@
     if (!accounts.length) return toast('Crea una cuenta en la moneda del libro para vincular una meta.');
     askForm({
       title: g ? 'Editar meta' : 'Nueva meta de ahorro',
-      hint: 'La meta reserva dinero de la cuenta sin cambiar su saldo. Los ahorros anteriores no se convierten en movimientos.',
+      hint: 'Los aportes reducen la cuenta como gastos; los retiros regresan a la cuenta como ingresos.',
       fields: [
         { name: 'name', label: 'Nombre', value: g ? g.name : '', required: true },
         { name: 'emoji', label: 'Emoji', type: 'emoji', value: g ? g.emoji : '🎯' },
@@ -902,21 +1143,78 @@
       onSubmit: (v) => {
         if (!v.name) return 'Escribe un nombre.';
         if (!(Number.isFinite(v.target) && v.target > 0)) return 'El monto a alcanzar debe ser mayor que cero.';
-        const saved = g ? Store.goalSaved(g) : 0;
-        if ((!g || g.accountId !== v.accountId) && (!Number.isFinite(Store.balance(b, Store.acc(b, v.accountId))) || Store.allocated(b, v.accountId) + saved > Store.balance(b, Store.acc(b, v.accountId)))) return 'La cuenta no tiene saldo disponible suficiente para vincular esta meta.';
+        if (g && g.legacyPending && g.accountId !== v.accountId) return 'Confirma primero los movimientos antiguos antes de cambiar la cuenta.';
         const data = { name: v.name, emoji: v.emoji || '🎯', target: Store.round2(v.target), accountId: v.accountId, deadline: v.deadline || '' };
         if (g) Object.assign(g, data); else b.goals.push({ id: Store.uid(), saved: 0, history: [], ...data });
       },
-      danger: g ? { label: 'Eliminar', confirm: `¿Eliminar la meta "${g.name}"?`, run: () => { b.goals = b.goals.filter((x) => x.id !== g.id); } } : null
+      danger: g && !g.legacyPending && !Store.goalSaved(g) && !(g.history || []).length
+        ? { label: 'Eliminar', confirm: `¿Eliminar la meta "${g.name}"?`, run: () => { b.goals = b.goals.filter((x) => x.id !== g.id); } } : null
+    });
+  }
+
+  function goalMovementForm(b, tx) {
+    const goal = b.goals.find((g) => g.id === tx.goalId);
+    if (!goal) return toast('El movimiento no tiene una meta válida.');
+    const accounts = b.accounts.filter((a) => a.currency === b.currency);
+    askForm({
+      title: `${tx.type === 'expense' ? 'Aporte' : 'Retiro'}: ${goal.name}`,
+      hint: 'Al cambiar o eliminar este movimiento también se actualiza el historial de la meta.',
+      fields: [
+        { name: 'amount', label: 'Monto', type: 'number', value: tx.amount, required: true },
+        { name: 'date', label: 'Fecha', type: 'date', value: tx.date, required: true },
+        { name: 'accountId', label: 'Cuenta', type: 'select', options: opt(accounts, 'id', 'name'), value: tx.accountId }
+      ],
+      onSubmit: (v) => Store.changeGoalMovement(b, tx.id, v.amount, v.date, v.accountId),
+      danger: { label: 'Eliminar', confirm: '¿Eliminar también esta operación del historial de la meta?',
+        run: () => Store.changeGoalMovement(b, tx.id, null) }
+    });
+  }
+
+  function resolveGoalForm(id) {
+    const b = Store.book(), goal = b.goals.find((g) => g.id === id);
+    if (!goal || !goal.legacyPending) return;
+    const history = (goal.history || []).slice();
+    if (goal.saved !== 0) history.push({ amount: goal.saved });
+    const accounts = [{ v: '', l: 'Selecciona la cuenta real' }, ...opt(b.accounts.filter((a) => a.currency === b.currency), 'id', 'name')];
+    const fields = [];
+    history.forEach((h, i) => {
+      const label = `${h.amount > 0 ? 'Aporte' : 'Retiro'} ${money(b, Math.abs(h.amount))}`;
+      fields.push({ name: `account${i}`, label: `${label}: cuenta`, type: 'select', options: accounts, value: '' });
+      if (!Store.validGoalDate(h.date)) fields.push({ name: `date${i}`, label: `${label}: fecha`, type: 'date', required: true });
+    });
+    askForm({
+      title: `Confirmar historial: ${goal.name}`,
+      hint: 'El historial antiguo no guardaba la cuenta de cada operación. Confirma la cuenta real y las fechas faltantes; no se inventarán datos.',
+      fields,
+      onSubmit: (v) => Store.resolveGoalHistory(b, goal, history.map((h, i) => ({ accountId: v[`account${i}`], date: v[`date${i}`] })))
     });
   }
 
   /* ---------- eventos globales ---------- */
+  const localOnlyActions = new Set(['bookNew', 'bookEdit', 'export', 'importPick', 'wipe']);
+  const sharedEditActions = new Set(['newTx', 'editTx', 'txSave', 'txDelete', 'newAccount', 'editAccount',
+    'memberNew', 'memberEdit', 'catNew', 'catEdit', 'tagDel', 'rateNew', 'rateEdit', 'budgetTotal',
+    'budgetCat', 'budgetPick', 'goalNew', 'goalEdit', 'goalResolve', 'goalAdd', 'recurrenceNew',
+    'recurrenceApply', 'recurrenceDelete', 'csvImportPick']);
   document.addEventListener('click', (e) => {
+    const receipt = e.target.closest('a[download][href^="data:image/"]');
+    if (receipt && window.BolsilloAndroid) {
+      e.preventDefault();
+      window.BolsilloAndroid.saveReceipt(receipt.download, receipt.href);
+      return;
+    }
     const el = e.target.closest('[data-act]');
     if (!el) return;
+    if (Store.sharedBook && localOnlyActions.has(el.dataset.act)) return toast('Cambia a un libro local para esta operación.');
+    if (Store.sharedBook && sharedEditActions.has(el.dataset.act) && !shared.canEdit())
+      return toast('El libro compartido está en solo lectura o pendiente de sincronización.');
     const fn = A[el.dataset.act];
-    if (fn) fn(el.dataset, el, e);
+    if (fn) {
+      try {
+        const result = fn(el.dataset, el, e);
+        if (result && typeof result.catch === 'function') result.catch((error) => toast(error.message || 'No se pudo completar la operación.'));
+      } catch (error) { toast(error.message || 'No se pudo completar la operación.'); }
+    }
   });
   document.addEventListener('change', (e) => {
     const el = e.target;
@@ -944,16 +1242,56 @@
   });
 
   /* ---------- arranque ---------- */
+  window.bolsilloAndroidSaved = (kind) => {
+    if (kind === 'json') {
+      Store.state.lastBackup = Store.today();
+      commit();
+    }
+  };
   try {
     Store.load();
     if (!Store.save()) throw new Error('No se pueden guardar datos en el navegador. Revisa el espacio o los permisos.');
+    if (typeof window.fetch === 'function' && typeof window.WebSocket === 'function') shared = new SharedWorkspace({
+      url: SHARED_URL, publicKey: SHARED_KEY, fetch: window.fetch.bind(window), storage: localStorage,
+      online: () => navigator.onLine, WebSocket: window.WebSocket, validate: validSharedBook,
+      allowReload: () => $('#modal').hidden,
+      onChange: () => {
+        if (Store.sharedBook) {
+          if (!shared.book || !shared.book.snapshot()) {
+            Store.sharedBook = null;
+            closeModal();
+            toast('El libro compartido ya no está disponible.');
+          } else if ($('#modal').hidden && shared.book.snapshot() && !shared.book.pending) {
+            Store.sharedBook = JSON.parse(JSON.stringify(shared.book.snapshot().document));
+          }
+        }
+        render();
+      }
+    });
     render();
     if (Store.state.firstRunGuidePending) { A.guide(); initialGuideOpen = true; }
   } catch (e) {
     $('#app').textContent = e.message + ' Conserva los datos del navegador y restaura una copia antes de continuar.';
     return;
   }
-  if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+  ['online', 'offline'].forEach((event) => window.addEventListener(event, () => {
+    if (!shared) return;
+    if (shared.auth.userId()) shared.startRealtime();
+    else if (shared.book) { shared.book.changed(); render(); }
+  }));
+  window.addEventListener('storage', (event) => {
+    if (!shared) return;
+    if (event.key !== shared.accountKey || event.newValue === shared.userId) return;
+    shared.stopRealtime();
+    shared.closeBook();
+    shared.transport = null;
+    shared.userId = null;
+    Store.sharedBook = null;
+    shared.auth.signOut().catch(() => toast('Se cerró la sesión local; no se pudo cerrar remotamente.'));
+    closeModal(); render();
+    toast('La cuenta compartida cambió en otra ventana.');
+  });
+  if (!window.BolsilloAndroid && 'serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
     navigator.serviceWorker.register('sw.js').catch(() => { /* sin soporte sin conexión: la app sigue funcionando */ });
   }
 })();

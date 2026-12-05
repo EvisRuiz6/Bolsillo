@@ -7,5 +7,9 @@
   "scripts": {
     "test": "node --test tests/*.test.js",
     "start": "python3 -m http.server 8080"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1",
+    "jsdom": "^24.1.3"
   }
 }
