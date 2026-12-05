@@ -657,33 +657,57 @@
     });
   }
 
+  const sharingState = () => JSON.stringify([shared.userId, shared.auth.userId(), shared.ready,
+    shared.connected, navigator.onLine, shared.lastError || '']);
+  let visibleSharingState = null, loadingSharingState = null;
+  function refreshSharingIfStateChanged() {
+    if ($('#modal').hidden) return;
+    const state = sharingState();
+    if (($('#sharing-panel') && visibleSharingState !== state) ||
+        ($('#shared-loading') && loadingSharingState !== state)) showSharing();
+  }
   async function showSharing() {
-    openModal('<div class="sheet-form" id="shared-loading"><h2>Libros compartidos</h2><p>Comprobando disponibilidad…</p></div>');
-    let setupError = '', books = [], invitations = [];
-    try {
-      if (navigator.onLine && !shared.auth.userId()) await shared.probe();
-      if (shared.userId) books = await shared.listBooks();
-      if (shared.ready) invitations = await shared.transport.listInvitations();
-    } catch (e) { setupError = e.message; }
-    if (!$('#shared-loading')) return;
+    const state = sharingState();
+    loadingSharingState = state;
+    openModal('<div class="sheet-form" id="shared-loading"><h2>Libros compartidos</h2><p role="status" aria-live="polite">Consultando libros e invitaciones…</p><button class="btn ghost" data-act="closeModal">Cerrar</button></div>');
+    const loading = $('#shared-loading');
+    let setupError = '', bookError = '', invitationError = '', books = [], invitations = null;
+    if (navigator.onLine && !shared.auth.userId()) {
+      try { await shared.probe(); } catch (e) { setupError = e.message; }
+    }
+    if (shared.userId) {
+      try { books = await shared.listBooks(); } catch (e) { bookError = e.message; }
+    }
+    if (shared.auth.userId() && shared.ready && navigator.onLine) {
+      try { invitations = await shared.transport.listInvitations(); } catch (e) { invitationError = e.message; }
+    }
+    if ($('#modal').hidden || $('#shared-loading') !== loading) return;
+    if (state !== sharingState()) return showSharing();
+    visibleSharingState = state;
     const active = shared.book && shared.book.snapshot();
     const canManage = active && shared.canEdit() && active.role === 'owner';
     const login = !shared.auth.userId() && !setupError && navigator.onLine;
-    openModal(`<div class="sheet-form"><h2>Libros compartidos</h2>
+    const invitationStatus = invitationError ? `<p class="warn">No se pudieron consultar las invitaciones: ${esc(invitationError)}</p>` :
+      invitations ? (invitations.map((i) => `<button class="set-row" data-act="sharedAccept" data-id="${esc(i.id)}"><span>${esc(i.book_name || 'Libro compartido')} · ${esc(i.owner_email)}</span><small>${i.role === 'editor' ? 'Edición' : 'Lectura'} · Aceptar</small></button>`).join('') ||
+        '<p class="hint">No hay invitaciones pendientes para esta cuenta. El propietario debe compartir una copia del libro y enviarte una invitación a tu correo verificado.</p>') :
+      !shared.auth.userId() ? '<p class="hint">Inicia sesión con la cuenta invitada para consultar sus invitaciones.</p>' :
+      !navigator.onLine ? '<p class="hint">Sin conexión: no se pueden consultar invitaciones.</p>' :
+      '<p class="hint">Aún no se han consultado las invitaciones. Espera la conexión o pulsa Actualizar para reintentar.</p>';
+    openModal(`<div class="sheet-form" id="sharing-panel"><h2>Libros compartidos</h2>
       <p class="hint">Las copias de este dispositivo no están cifradas. Sin conexión son de solo lectura; una revocación se comprueba al reconectar.</p>
       ${setupError ? `<p class="warn">${esc(setupError)}</p>` : ''}
       ${shared.lastError ? `<p class="warn">${esc(shared.lastError)}</p>` : ''}
-      ${shared.userId ? `<p class="hint">Cuenta ${esc(shared.userId.slice(0, 8))} · ${shared.ready ? 'Conectada' : 'Solo lectura / verificando conexión'}</p>` : ''}
+      ${shared.userId ? `<p class="hint">Cuenta ${esc(shared.userId.slice(0, 8))} · ${!shared.auth.userId() ? 'Sesión no iniciada' : shared.ready ? 'Conectada' : 'Solo lectura / verificando conexión'}</p>` : ''}
       ${login ? '<div class="row-actions"><button class="btn" data-act="sharedLogin">Iniciar sesión</button><button class="btn ghost" data-act="sharedSignup">Crear cuenta</button></div>' : ''}
-      ${shared.userId ? `<h3>Libros</h3>${books.map((book) => `<button class="set-row" data-act="sharedOpen" data-id="${esc(book.id)}"><span>${esc(book.emoji || '📒')} ${esc(book.name || 'Libro compartido')}</span><small>Abrir</small></button>`).join('') || '<p class="hint">No hay libros accesibles o copias locales.</p>'}
+      ${shared.userId ? `<h3>Libros</h3>${bookError ? `<p class="warn">No se pudieron consultar los libros: ${esc(bookError)}</p>` : books.map((book) => `<button class="set-row" data-act="sharedOpen" data-id="${esc(book.id)}"><span>${esc(book.emoji || '📒')} ${esc(book.name || 'Libro compartido')}</span><small>Abrir</small></button>`).join('') || '<p class="hint">No hay libros accesibles o copias locales.</p>'}
         ${shared.ready && !Store.sharedBook ? '<button class="btn" data-act="sharedCreate">Compartir copia del libro local</button>' : ''}
-        ${invitations.map((i) => `<button class="set-row" data-act="sharedAccept" data-id="${esc(i.id)}"><span>${esc(i.book_name || 'Libro compartido')} · ${esc(i.owner_email)}</span><small>${i.role === 'editor' ? 'Edición' : 'Lectura'} · Aceptar</small></button>`).join('')}
         ${active ? `<p class="hint">Libro abierto: ${esc(active.role)}${shared.book.pendingDraft() ? ' · borrador pendiente' : ''}</p>
           ${shared.book.pendingDraft() ? '<button class="btn" data-act="sharedDraft">Descargar borrador</button>' : ''}
           ${shared.ready ? '<button class="btn ghost" data-act="sharedReload">Recargar libro</button>' : ''}
           ${canManage ? '<button class="btn" data-act="sharedMembers">Administrar permisos</button>' : ''}` : ''}
         <button class="btn ghost" data-act="sharedLogout">Cerrar sesión y borrar copias compartidas</button>` : ''}
-      <div class="row-actions"><button class="btn ghost" data-act="closeModal">Cerrar</button><button class="btn ghost" data-act="sharedPanel">Actualizar</button></div></div>`);
+      <h3>Invitaciones</h3><div role="status" aria-live="polite">${invitationStatus}</div>
+      <div class="row-actions"><button class="btn ghost" data-act="closeModal">Cerrar</button><button class="btn ghost" data-act="sharedRefresh">Actualizar</button></div></div>`);
   }
 
   async function showSharedMembers() {
@@ -742,6 +766,10 @@
     },
 
     sharedPanel: showSharing,
+    sharedRefresh: () => {
+      if (shared.auth.userId() && navigator.onLine && !shared.connected) shared.startRealtime();
+      return showSharing();
+    },
     sharedLogin: () => sharedForm('Iniciar sesión para compartir', [
       { name: 'email', label: 'Correo', type: 'email', required: true },
       { name: 'password', label: 'Contraseña', type: 'password', required: true }
@@ -1266,6 +1294,7 @@
           }
         }
         render();
+        refreshSharingIfStateChanged();
       }
     });
     render();
@@ -1278,6 +1307,7 @@
     if (!shared) return;
     if (shared.auth.userId()) shared.startRealtime();
     else if (shared.book) { shared.book.changed(); render(); }
+    refreshSharingIfStateChanged();
   }));
   window.addEventListener('storage', (event) => {
     if (!shared) return;

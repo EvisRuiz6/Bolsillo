@@ -106,6 +106,12 @@ elimina sus copias locales; antes deben conservarse o descartarse los borradores
 Los tokens solo viven en memoria y se requiere iniciar sesión de nuevo al reiniciar para editar.
 Nunca incluyas una clave `service_role` ni contraseñas en la aplicación o el repositorio.
 
+Para invitar, el propietario inicia sesión, selecciona el libro local, comparte una copia, abre
+esa copia y usa **Administrar permisos > Invitar** con el correo verificado de la otra cuenta.
+La persona invitada debe iniciar sesión con ese correo y consultar **Invitaciones** en
+**Ajustes > Compartir libros**. **Actualizar** vuelve a consultar o reintenta la conexión; la
+pantalla distingue una lista vacía de una sesión ausente, falta de conexión o error de consulta.
+
 ## Estructura
 
 ```
@@ -122,8 +128,13 @@ js/app.js               Interfaz y acciones
 tests/                  Pruebas automáticas de la lógica
 docs/                   Capturas y notas de diseño
 android/                Contenedor Android y scripts locales de firma y compilación
+icons/                  Logo original y variantes locales para instalación PWA
 supabase/migrations/    Esquema de libros compartidos (pendiente de validación autenticada)
 ```
+
+La PWA utiliza PNG normales, un icono con margen para máscaras y un icono para iOS. Android
+utiliza un icono adaptable con fondo y primer plano separados; los recursos web se incluyen
+en el APK y en la caché sin conexión.
 
 ## Modelo de datos
 

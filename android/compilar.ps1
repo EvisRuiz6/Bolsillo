@@ -25,14 +25,15 @@ New-Item -ItemType Directory -Force $classes,$assets | Out-Null
 try {
     foreach ($path in @('index.html', 'manifest.webmanifest', 'css\styles.css', 'js\calc.js', 'js\store.js',
         'js\emoji.js', 'js\charts.js', 'js\supabase-transport.js', 'js\shared-auth.js', 'js\shared-sync.js',
-        'js\shared-realtime.js', 'js\shared-workspace.js', 'js\shared-commit.js', 'js\app.js', 'icons\icon.svg')) {
+        'js\shared-realtime.js', 'js\shared-workspace.js', 'js\shared-commit.js', 'js\app.js',
+        'icons\icon-192.png', 'icons\icon-512.png', 'icons\icon-maskable-512.png', 'icons\apple-touch-icon.png')) {
         $dest = Join-Path $assets $path
         New-Item -ItemType Directory -Force (Split-Path -Parent $dest) | Out-Null
         Copy-Item (Join-Path $root $path) $dest
     }
     $unsigned = Join-Path $work 'unsigned.apk'
     & (Join-Path $tools 'aapt.exe') package -f -M (Join-Path $PSScriptRoot 'AndroidManifest.xml') `
-        -A (Join-Path $work 'assets') -I $androidJar -F $unsigned
+        -S (Join-Path $PSScriptRoot 'res') -A (Join-Path $work 'assets') -I $androidJar -F $unsigned
     if ($LASTEXITCODE -ne 0) { throw 'No se pudo empaquetar el APK.' }
     $sources = @(Get-ChildItem (Join-Path $PSScriptRoot 'src') -Filter '*.java' -Recurse | ForEach-Object { $_.FullName })
     & (Join-Path $jdk 'bin\javac.exe') -encoding UTF-8 --release 8 -classpath $androidJar -d $classes $sources

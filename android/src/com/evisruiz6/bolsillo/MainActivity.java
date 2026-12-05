@@ -45,7 +45,8 @@ public final class MainActivity extends Activity {
     private static final Set<String> FILES = new HashSet<>(Arrays.asList(
         "index.html", "manifest.webmanifest", "css/styles.css", "js/calc.js", "js/store.js",
         "js/emoji.js", "js/charts.js", "js/supabase-transport.js", "js/shared-auth.js", "js/shared-sync.js",
-        "js/shared-realtime.js", "js/shared-workspace.js", "js/shared-commit.js", "js/app.js", "icons/icon.svg"
+        "js/shared-realtime.js", "js/shared-workspace.js", "js/shared-commit.js", "js/app.js",
+        "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png", "icons/apple-touch-icon.png"
     ));
     private WebView web;
     private ValueCallback<Uri[]> chooser;
@@ -81,8 +82,8 @@ public final class MainActivity extends Activity {
                 if (!FILES.contains(file)) return denied();
                 try {
                     String mime = file.endsWith(".html") ? "text/html" : file.endsWith(".js") ? "text/javascript"
-                        : file.endsWith(".css") ? "text/css" : file.endsWith(".svg") ? "image/svg+xml" : "application/manifest+json";
-                    return new WebResourceResponse(mime, "UTF-8", getAssets().open("web/" + file));
+                        : file.endsWith(".css") ? "text/css" : file.endsWith(".png") ? "image/png" : "application/manifest+json";
+                    return new WebResourceResponse(mime, file.endsWith(".png") ? null : "UTF-8", getAssets().open("web/" + file));
                 } catch (IOException e) { return denied(); }
             }
         });

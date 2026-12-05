@@ -1,8 +1,9 @@
 /* Service worker: guarda los archivos de la app para usarla sin conexión. */
-const CACHE = 'bolsillo-v9';
+const CACHE = 'bolsillo-v11';
 const FILES = ['./', 'index.html', 'css/styles.css', 'js/calc.js', 'js/store.js', 'js/charts.js', 'js/app.js',
   'js/emoji.js', 'js/supabase-transport.js', 'js/shared-auth.js', 'js/shared-sync.js', 'js/shared-realtime.js',
-  'js/shared-workspace.js', 'js/shared-commit.js', 'manifest.webmanifest', 'icons/icon.svg'];
+  'js/shared-workspace.js', 'js/shared-commit.js', 'manifest.webmanifest', 'icons/icon-192.png',
+  'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
