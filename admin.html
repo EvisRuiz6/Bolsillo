@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://bveopckwqaviheazaefw.supabase.co; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#a51f50">
+  <title>Administración de Bolsillo</title>
+  <link rel="icon" href="icons/icon-192.png" type="image/png">
+  <link rel="stylesheet" href="css/admin.css">
+</head>
+<body>
+  <header><img src="icons/icon-192.png" alt="" width="56" height="56"><div><strong>Bolsillo</strong><h1>Administración</h1></div></header>
+  <main>
+    <section class="notice">
+      <h2>Vista previa: acceso limitado</h2>
+      <p>Este portal todavía no administra libros, movimientos, metas ni informes. No muestra datos financieros mientras no se validen los permisos reales. Los libros locales de la aplicación no se comparten automáticamente.</p>
+    </section>
+    <section id="login-section">
+      <h2>Iniciar sesión</h2>
+      <p>Usa tu cuenta de Bolsillo. La sesión solo permanece en la memoria de esta página.</p>
+      <form id="login">
+        <label>Correo <input name="email" type="email" autocomplete="username" required></label>
+        <label>Contraseña <input name="password" type="password" autocomplete="current-password" required></label>
+        <button type="submit">Iniciar sesión</button>
+      </form>
+    </section>
+    <section id="session-section" hidden>
+      <h2>Cuenta conectada</h2>
+      <p id="access-status" role="status" aria-live="polite"></p>
+      <div class="actions">
+        <button id="check-access" type="button">Comprobar acceso</button>
+        <button id="logout" type="button" class="secondary">Cerrar sesión</button>
+      </div>
+    </section>
+    <section id="admin-section" hidden>
+      <h2>Administración global</h2>
+      <p>Solo lectura. Para cambiar cuentas usa el panel autorizado de Supabase; esta página no modifica usuarios.</p>
+      <button id="load-users" type="button">Consultar cuentas</button>
+      <p id="users-status" role="status" aria-live="polite"></p>
+      <div id="users"></div>
+      <div class="actions">
+        <button id="previous" type="button" class="secondary" hidden>Anterior</button>
+        <button id="next" type="button" class="secondary" hidden>Siguiente</button>
+      </div>
+      <h3>Versiones</h3>
+      <p>Las versiones se administran directamente en GitHub con sus propios permisos.</p>
+      <a href="https://github.com/EvisRuiz6/Bolsillo/releases" target="_blank" rel="noopener noreferrer">Abrir versiones en GitHub</a>
+    </section>
+    <p id="error" class="error" role="alert" hidden></p>
+  </main>
+  <script src="js/supabase-transport.js"></script>
+  <script src="js/shared-auth.js"></script>
+  <script src="js/admin.js"></script>
+</body>
+</html>

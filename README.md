@@ -43,9 +43,9 @@ python3 -m http.server 8080
 # abre http://localhost:8080
 ```
 
-**Instalarla en el teléfono:** el repositorio incluye un flujo que la publica en GitHub Pages en cada push a `main`
-(guía en [docs/SUBIR_A_GITHUB.md](docs/SUBIR_A_GITHUB.md)). Desde el navegador del teléfono usa "Agregar a la pantalla de inicio".
-También sirve cualquier hosting estático (Netlify, Cloudflare Pages).
+**Instalarla en el teléfono:** utiliza el APK de GitHub Releases o sirve la PWA desde un hosting
+estático de confianza y usa "Agregar a la pantalla de inicio". GitHub Pages solo publica por ahora
+la vista previa administrativa descrita más abajo.
 
 ## Android
 
@@ -112,10 +112,41 @@ La persona invitada debe iniciar sesión con ese correo y consultar **Invitacion
 **Ajustes > Compartir libros**. **Actualizar** vuelve a consultar o reintenta la conexión; la
 pantalla distingue una lista vacía de una sesión ausente, falta de conexión o error de consulta.
 
+## Portal de administración: vista previa
+
+`admin.html` inicia sesión con Supabase, mantiene los tokens solo en memoria y verifica el
+privilegio en el servidor. No abre libros ni datos financieros: el aislamiento real de la
+compartición aún no se ha validado con usuarios autorizados. La administración de libros,
+movimientos, metas e informes no está disponible en este portal. La PWA sigue siendo una
+aplicación independiente cuyos libros locales pertenecen al dispositivo, no a una sesión.
+Mientras no se valide el aislamiento real, GitHub Pages publica únicamente esta vista previa
+con conexión; no publica la PWA financiera. La PWA y el APK locales conservan su modo offline.
+
+La migración adicional `supabase/migrations/202612040002_administration.sql` es **solo para
+revisión**. Crea un registro de administrador único por UUID y funciones de consulta protegidas,
+pero no asigna ningún administrador. No la ejecutes ni cambies privilegios sin aprobación
+específica. Antes de asignar el UUID, un administrador del proyecto debe verificar en Supabase Auth
+que pertenece exactamente a la cuenta designada por el propietario y que su correo está
+confirmado. Tras la aprobación para ambos cambios, puede ejecutar la migración y luego asignar
+ese UUID verificado en SQL Editor:
+
+```sql
+insert into public.bolsillo_administrator(user_id)
+select id from auth.users
+where id = 'UUID-VERIFICADO'::uuid and email_confirmed_at is not null;
+```
+
+La asignación no usa el correo proporcionado por el cliente; el servidor compara `auth.uid()`
+con el UUID registrado. El portal ofrece únicamente una lista paginada de cuentas y un enlace
+a GitHub Releases. No modifica usuarios ni versiones: esas operaciones requieren un backend
+seguro o los paneles oficiales de Supabase y GitHub. Las pruebas locales no sustituyen la
+validación con cuentas autorizadas antes de usarlo con datos reales.
+
 ## Estructura
 
 ```
 index.html              Página única
+admin.html              Vista previa de administración, sin datos financieros
 .github/workflows/      Pruebas automáticas y publicación en GitHub Pages
 manifest.webmanifest    Metadatos de la PWA
 sw.js                   Service worker (caché para uso sin conexión)

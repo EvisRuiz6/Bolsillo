@@ -11,13 +11,15 @@ git push -u origin NOMBRE-DE-TU-RAMA
 
 Después abre una solicitud de cambios hacia `main`. No hace falta reescribir el historial.
 
-## 1. Publicar la app (GitHub Pages)
+## 1. Publicar la vista previa administrativa (GitHub Pages)
 1. En el repositorio: **Settings, Pages**.
 2. En **Source** elige **GitHub Actions**.
 3. Ve a la pestaña **Actions**: el flujo "Publicar en GitHub Pages" se ejecuta solo en cada push a `main`.
-4. Al terminar, la app queda en `https://TU-USUARIO.github.io/bolsillo/` si Pages está habilitado para ese repositorio.
+4. Al terminar, la vista previa queda en la URL de Pages del repositorio.
 
-Abre esa dirección en el teléfono y usa "Agregar a la pantalla de inicio": desde ahí funciona sin conexión.
+Por seguridad, el flujo publica solo el portal administrativo sin datos financieros. Este portal
+requiere conexión y no sustituye la PWA ni el APK offline. El esquema adicional y los privilegios
+administrativos requieren revisión y aprobación específica, como se explica en el README.
 
 ## 2. Pruebas automáticas
 El flujo "Pruebas" corre `npm test` en cada push y pull request. Puedes ejecutarlo local con `npm test` (Node 18 o superior).
